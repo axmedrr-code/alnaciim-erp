@@ -50,6 +50,8 @@ never touched.
 | `storekeeper.spec.js` | Raw-Materials storekeeper sees only the own warehouse; records a movement (stock changes); a finished good into the RM warehouse is refused |
 | `cashier-sale.spec.js` | Cashier has no Reports tab; cash sale (invoice saved, stock down); too-large quantity and negative price refused; credit sale |
 | `emergency-request.spec.js` | storekeeper raises an **emergency** request (reason and date required) → Department Head approves → Operation Manager approves and signs → storekeeper sees both signatures |
+| `production.spec.js` | a Technician has no Materials & Goods tab and cannot plan an order; a Production Manager plans a bottling order (listed first) → starts → completes it (raw material leaves the store through the BOM) → the completer cannot approve → a **different** manager approves with a reason and only then the finished goods enter stock |
+| `logistics.spec.js` | a Data Entry Operator reports damaged goods (a route is required) → cannot investigate or resolve → a Route Supervisor investigates and resolves with notes (too-short notes refused; saved in the database) → a Cashier is refused the page |
 
 ## Limits
 
