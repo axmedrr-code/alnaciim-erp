@@ -13,8 +13,9 @@ const LINE_COLOR = { bulk: '#0F5E75', bottled: '#14B8A6', ice: '#7dd3fc', other:
 // and every figure here is a genuine total across all three lines, not a stand-in
 // for any one of them.
 export default function OverviewDashboardTab() {
-  const { rows: cash } = useApi('/reports/cash-summary');
-  const { rows: debtors } = useApi('/reports/debtors');
+  // The cash summary is a Finance report: other roles get 403 for it. That must not block the rest of the dashboard.
+  const { rows: cash, error: cashError } = useApi('/reports/cash-summary');
+  const { rows: debtors, error: debtorsError } = useApi('/reports/debtors');
   const { rows: deliveries } = useApi('/sales/deliveries');
   const { rows: orders } = useApi('/sales/orders');
   const { rows: products } = useApi('/products?type=finished_good');
@@ -35,7 +36,8 @@ export default function OverviewDashboardTab() {
   const ordersTodayRevenue = ordersToday.reduce((s, o) => s + Number(o.total_amount), 0);
   const pendingDeliveries = (deliveries || []).filter((d) => ['scheduled', 'in_transit'].includes(d.status)).length;
 
-  if (!cash || !debtors) return <p className="muted">Loading…</p>;
+  if (debtorsError) return <div className="error-box">Could not load the dashboard: {String(debtorsError)}</div>;
+  if (!debtors) return <p className="muted">Loading…</p>;
 
   return (
     <div>
@@ -43,7 +45,8 @@ export default function OverviewDashboardTab() {
         <div className="kpi-card">
           <div className="kpi-card__top"><div className="kpi-card__icon"><DollarSign size={18} /></div></div>
           <div className="kpi-card__label">Collected Today</div>
-          <div className="kpi-card__value">${Number(cash.total_collected).toFixed(2)}</div>
+          {cash ? <div className="kpi-card__value">${Number(cash.total_collected).toFixed(2)}</div>
+            : <div className="kpi-card__sub">{cashError ? 'Shown to Finance only' : 'Loading…'}</div>}
         </div>
         <div className="kpi-card">
           <div className="kpi-card__top"><div className="kpi-card__icon kpi-card__icon--accent"><ClipboardList size={18} /></div></div>
@@ -81,15 +84,17 @@ export default function OverviewDashboardTab() {
         </div>
         <div className="card">
           <h3>Cash vs Credit (Today)</h3>
-          <Table
-            columns={[
-              { key: 'sale_type', header: 'Sale Type' },
-              { key: 'order_count', header: 'Orders' },
-              { key: 'total', header: 'Total', render: (r) => `$${Number(r.total).toFixed(2)}` }
-            ]}
-            rows={cash.sale_type_split}
-            emptyText="No sales recorded today."
-          />
+          {cash ? (
+            <Table
+              columns={[
+                { key: 'sale_type', header: 'Sale Type' },
+                { key: 'order_count', header: 'Orders' },
+                { key: 'total', header: 'Total', render: (r) => `$${Number(r.total).toFixed(2)}` }
+              ]}
+              rows={cash.sale_type_split}
+              emptyText="No sales recorded today."
+            />
+          ) : <p className="muted">{cashError ? 'The cash report is shown to Finance only.' : 'Loading…'}</p>}
         </div>
       </div>
 
