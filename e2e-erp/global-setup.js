@@ -11,7 +11,8 @@ const USERS = [
   ['cashier', 'Cashier'], ['store', 'Storekeeper', 'rm'], ['store2', 'Storekeeper', 'fg'], ['head', 'Department Head', null, true],
   ['opm', 'Operation Manager'], ['fin', 'Finance Officer'], ['coll', 'Collector'], ['de', 'Data Entry Operator'],
   ['admin', 'Admin'], ['pw', 'Cashier'],
-  ['pm1', 'Production Manager'], ['pm2', 'Production Manager'], ['tech', 'Technician'], ['rsup', 'Route Supervisor']
+  ['pm1', 'Production Manager'], ['pm2', 'Production Manager'], ['tech', 'Technician'], ['rsup', 'Route Supervisor'],
+  ['proc', 'Procurement Officer']
 ];
 
 module.exports = async () => {
@@ -75,10 +76,13 @@ module.exports = async () => {
                             on conflict (plate_number) do update set status = 'active' returning id`))[0].id;
     await pool.query(`insert into route_runs (route_number, route_date, truck_id, driver_id, created_by) values ('E2E-RT-1', current_date, $1, $2, $2)
                       on conflict (route_number) do nothing`, [truck, admin]);
+    // a supplier for the purchase-order flow
+    const supplier = (await q(`insert into suppliers (code, name, category, is_active) values ('E2E-SUP', 'E2E Supplier', 'raw_material', true)
+                               on conflict (code) do update set is_active = true, name = 'E2E Supplier' returning id`))[0].id;
     const cust = (await q(`insert into customers (code, name, hno, type, credit_limit, status) values ('E2E-CUST', 'E2E Test Customer', '990001', 'retail', 0, 'active')
                            on conflict (code) do update set status = 'active' returning id`))[0].id;
 
-    process.env.E2E_FIXTURES = JSON.stringify({ dept, RM, FG, bottle, preform, cust, machine, stamp });
+    process.env.E2E_FIXTURES = JSON.stringify({ dept, RM, FG, bottle, preform, cust, machine, supplier, stamp });
   } finally {
     await pool.end();
   }
