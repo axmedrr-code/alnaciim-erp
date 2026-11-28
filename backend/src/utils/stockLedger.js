@@ -58,7 +58,15 @@ async function postStockMovement(client, {
   );
 
   if (!allowNegative && Number(upsert.rows[0].quantity) < 0) {
-    throw new ApiError(400, 'Insufficient stock for this movement');
+    // Say what is short, where, and by how much, so the person at the screen can act on it (the movement is rolled back).
+    const requested = Math.abs(delta);
+    const available = Math.max(0, Number(upsert.rows[0].quantity) - delta); // stock before this movement
+    let what = 'this item'; let where = 'this warehouse';
+    try {
+      const names = await client.query('SELECT p.name AS product_name, w.name AS warehouse_name FROM products p JOIN warehouses w ON w.id = $2 WHERE p.id = $1', [productId, warehouseId]);
+      if (names.rows[0]) { what = names.rows[0].product_name; where = names.rows[0].warehouse_name; }
+    } catch (e) { /* the numbers alone are still useful */ }
+    throw new ApiError(400, `Insufficient stock of ${what} in ${where}: requested ${requested}, available ${available}`);
   }
 
   return rows[0];

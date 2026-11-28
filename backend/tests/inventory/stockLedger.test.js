@@ -8,6 +8,7 @@ function fakeClient(finalQuantity, types = { product_type: 'raw_material', wareh
     calls,
     async query(sql, values) {
       if (sql.includes('FROM products p, warehouses w')) return { rows: [types] }; // product/warehouse type lookup (not a stock write)
+      if (sql.includes('p.name AS product_name')) return { rows: [{ product_name: 'E2E Bottle 1.5L', warehouse_name: 'Distribution Depot' }] }; // names for the error message
       calls.push({ sql, values });
       if (sql.includes('INSERT INTO stock_movements')) return { rows: [{ id: 12, quantity: values[3] }] };
       if (sql.includes('INSERT INTO stock_levels')) return { rows: [{ quantity: finalQuantity }] };
@@ -61,4 +62,13 @@ test('outflows are never blocked by the type rule, so legacy stock in the wrong 
   const client = fakeClient(2, { product_type: 'finished_good', warehouse_type: 'raw_material' });
   const move = await postStockMovement(client, { productId: 1, warehouseId: 2, movementType: 'OUT', quantity: 3, performedBy: 9, allowNegative: true });
   assert.equal(move.id, 12);
+});
+
+test('the insufficient-stock error names the item and the warehouse and gives requested and available', async () => {
+  // stock after the movement is -250 for a request of 250 that left 0 available
+  await assert.rejects(() => postStockMovement(fakeClient(-250), { productId: 1, warehouseId: 2, movementType: 'OUT', quantity: 250, referenceType: 'sale', referenceId: 1, performedBy: 9 }),
+    (err) => err.message === 'Insufficient stock of E2E Bottle 1.5L in Distribution Depot: requested 250, available 0');
+  // 100 on hand, 250 requested: stock after = -150
+  await assert.rejects(() => postStockMovement(fakeClient(-150), { productId: 1, warehouseId: 2, movementType: 'OUT', quantity: 250, referenceType: 'sale', referenceId: 1, performedBy: 9 }),
+    (err) => /requested 250, available 100$/.test(err.message));
 });

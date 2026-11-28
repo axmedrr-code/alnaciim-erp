@@ -54,6 +54,21 @@ router.get('/departments', requireRole(...PERM.RETAIL_OPS), asyncHandler(async (
 router.get('/products', requireRole(...PERM.RETAIL_OPS), asyncHandler(async (req, res) => {
   const dept = findDepartment(req.query.department);
   if (!dept) throw new ApiError(400, 'department must be bottled_water or ice');
+  // With ?warehouse_id=N only the products that have stock in that warehouse are listed, with the quantity on hand, so a sale
+  // can only be started from stock that exists (the sale itself still re-checks the stock inside its transaction).
+  if (req.query.warehouse_id !== undefined && req.query.warehouse_id !== '') {
+    const warehouseId = Number(req.query.warehouse_id);
+    if (!Number.isInteger(warehouseId) || warehouseId <= 0) throw new ApiError(400, 'warehouse_id must be a positive whole number');
+    const { rows: inStock } = await pool.query(
+      `SELECT p.id, p.name, p.sku, p.unit, sl.quantity AS stock FROM products p
+       JOIN categories c ON c.id = p.category_id
+       JOIN stock_levels sl ON sl.product_id = p.id AND sl.warehouse_id = $2 AND sl.quantity > 0
+       WHERE c.name = ANY($1) AND p.is_active = true
+       ORDER BY p.name`,
+      [dept.categories, warehouseId]
+    );
+    return res.json({ data: inStock, error: null });
+  }
   const { rows } = await pool.query(
     `SELECT p.id, p.name, p.sku, p.unit FROM products p
      JOIN categories c ON c.id = p.category_id
