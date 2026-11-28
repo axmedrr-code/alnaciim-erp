@@ -57,7 +57,10 @@ router.get('/', requireRole(...CUSTOMER_READ_ROLES), asyncHandler(async (req, re
     }
   } else if (search) {
     params.push(`%${search}%`);
-    conditions.push(`(c.name ILIKE $${params.length} OR c.code ILIKE $${params.length})`);
+    // The light pick-list (?lookup=1) is also searched by HNO and phone, as a person looks a customer up by any of them.
+    conditions.push(req.query.lookup && !access.hnoOnly
+      ? `(c.name ILIKE $${params.length} OR c.code ILIKE $${params.length} OR c.hno ILIKE $${params.length} OR c.phone ILIKE $${params.length})`
+      : `(c.name ILIKE $${params.length} OR c.code ILIKE $${params.length})`);
   }
   const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
   // Optional row cap (an integer 1-50, so it is safe to inline); the POS suggestion list uses 8.
@@ -66,6 +69,15 @@ router.get('/', requireRole(...CUSTOMER_READ_ROLES), asyncHandler(async (req, re
   const customerColumns = access.hnoOnly
     ? 'c.id, c.hno, c.name, c.type, c.phone, c.guarantor_name, c.guarantor_phone, c.status'
     : 'c.*';
+  // ?lookup=1: a light list for pick-lists (id, HNO, name, type, phone). It skips the price, balance and last-delivery
+  // sub-queries, which cost seconds over ~14,000 customers and are not needed to choose a customer in a drop-down.
+  if (req.query.lookup && !access.hnoOnly) {
+    const { rows: light } = await pool.query(
+      `SELECT c.id, c.hno, c.name, c.type, c.phone, c.status, c.qaade_id FROM customers c ${where} ORDER BY c.name${rowLimit ? ` LIMIT ${rowLimit}` : ''}`,
+      params
+    );
+    return res.json({ data: light, error: null });
+  }
   // Real price/liter for Bulk Water, resolved by the customer's own price
   // tier — the same lookup tanks.routes.js uses, since the POS no longer
   // sources price from a tank record at all.

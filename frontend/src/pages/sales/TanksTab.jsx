@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useApi } from '../../components/useApi';
 import Table from '../../components/Table';
+import CustomerPicker from '../../components/CustomerPicker';
 import client from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 
@@ -38,7 +39,6 @@ export default function TanksTab() {
   const canEdit = ['Admin', 'Sales Manager'].includes(user?.role);
   const [customerId, setCustomerId] = useState('');
   const { rows, reload } = useApi(`/tanks${customerId ? `?customer_id=${customerId}` : ''}`, [customerId]);
-  const { rows: customers } = useApi('/customers');
   const [form, setForm] = useState(EMPTY_FORM);
   const [showForm, setShowForm] = useState(false);
   const [error, setError] = useState(null);
@@ -60,10 +60,9 @@ export default function TanksTab() {
   return (
     <div>
       <div className="toolbar">
-        <select value={customerId} onChange={(e) => setCustomerId(e.target.value)}>
-          <option value="">All customers</option>
-          {customers?.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-        </select>
+        <div style={{ minWidth: 280 }}>
+          <CustomerPicker label="Filter by customer" value={customerId} onChange={(id) => setCustomerId(id)} placeholder="All customers — type 2+ letters to filter" />
+        </div>
         {canEdit && <button className="btn" onClick={() => setShowForm((s) => !s)}>{showForm ? 'Cancel' : '+ New Tank'}</button>}
       </div>
 
@@ -72,10 +71,7 @@ export default function TanksTab() {
           {error && <div className="error-box" style={{ gridColumn: '1/-1' }}>{error}</div>}
           <label>Tank Code<input required value={form.tank_code} onChange={(e) => setForm({ ...form, tank_code: e.target.value })} /></label>
           <label>Customer
-            <select required value={form.customer_id} onChange={(e) => setForm({ ...form, customer_id: e.target.value })}>
-              <option value="">Select…</option>
-              {customers?.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-            </select>
+            <CustomerPicker label="Tank customer" required value={form.customer_id} onChange={(id) => setForm((f) => ({ ...f, customer_id: id }))} />
           </label>
           <label>Type
             <select value={form.tank_type} onChange={(e) => setForm({ ...form, tank_type: e.target.value })}>
