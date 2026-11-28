@@ -12,8 +12,26 @@ async function pickCustomer(page) {
   await expect(page.getByText('Selected customer')).toBeVisible();
 }
 const form = (page) => page.locator('form.form-modern');
+// The product list follows the warehouse and each option ends with the quantity on hand ("... — in stock: 200").
+async function pickProduct(page, name) {
+  const select = form(page).locator('select').nth(1);
+  const option = select.locator('option', { hasText: name });
+  await expect(option).toHaveCount(1);
+  await expect(option).toContainText(/in stock: \d+/);
+  await select.selectOption({ value: await option.getAttribute('value') });
+}
 
 test.describe('Cashier: retail cash sale', () => {
+  test('the product list is empty until a warehouse is chosen and then shows only what is in stock there', async ({ page }) => {
+    await openSalesScreen(page);
+    const products = form(page).locator('select').nth(1);
+    await expect(products).toBeDisabled();
+    await form(page).locator('select').nth(0).selectOption({ label: 'E2E Finished Goods Store' });
+    await expect(products).toBeEnabled();
+    await expect(products.locator('option', { hasText: 'E2E Bottled Water 1.5L' })).toContainText(/in stock: \d+/);
+    await expect(products.locator('option', { hasText: 'E2E PET Preform' })).toHaveCount(0); // not a retail product
+  });
+
   test('the Cashier sees the four sales tabs and no Reports tab', async ({ page }) => {
     await loginOk(page, 'cashier');
     await page.goto('/sales');
@@ -27,7 +45,7 @@ test.describe('Cashier: retail cash sale', () => {
     await openSalesScreen(page);
     await pickCustomer(page);
     await form(page).locator('select').nth(0).selectOption({ label: 'E2E Finished Goods Store' });
-    await form(page).locator('select').nth(1).selectOption({ label: 'E2E Bottled Water 1.5L (pcs)' });
+    await pickProduct(page, 'E2E Bottled Water 1.5L (pcs)');
     await form(page).getByPlaceholder('Qty').fill('5');
     await form(page).getByPlaceholder('Unit price').fill('2');
     await form(page).getByRole('button', { name: 'Complete Cash Sale' }).click();
@@ -41,7 +59,7 @@ test.describe('Cashier: retail cash sale', () => {
     await openSalesScreen(page);
     await pickCustomer(page);
     await form(page).locator('select').nth(0).selectOption({ label: 'E2E Finished Goods Store' });
-    await form(page).locator('select').nth(1).selectOption({ label: 'E2E Bottled Water 1.5L (pcs)' });
+    await pickProduct(page, 'E2E Bottled Water 1.5L (pcs)');
     await form(page).getByPlaceholder('Qty').fill('99999');
     await form(page).getByPlaceholder('Unit price').fill('2');
     await form(page).getByRole('button', { name: 'Complete Cash Sale' }).click();
@@ -55,7 +73,7 @@ test.describe('Cashier: retail cash sale', () => {
     await openSalesScreen(page);
     await pickCustomer(page);
     await form(page).locator('select').nth(0).selectOption({ label: 'E2E Finished Goods Store' });
-    await form(page).locator('select').nth(1).selectOption({ label: 'E2E Bottled Water 1.5L (pcs)' });
+    await pickProduct(page, 'E2E Bottled Water 1.5L (pcs)');
     await form(page).getByPlaceholder('Qty').fill('1');
     await form(page).getByPlaceholder('Unit price').fill('-5');
     await form(page).getByRole('button', { name: 'Complete Cash Sale' }).click();
@@ -69,7 +87,7 @@ test.describe('Cashier: retail cash sale', () => {
     await openSalesScreen(page);
     await pickCustomer(page);
     await form(page).locator('select').nth(0).selectOption({ label: 'E2E Finished Goods Store' });
-    await form(page).locator('select').nth(1).selectOption({ label: 'E2E Bottled Water 1.5L (pcs)' });
+    await pickProduct(page, 'E2E Bottled Water 1.5L (pcs)');
     await form(page).getByPlaceholder('Qty').fill('2');
     await form(page).getByPlaceholder('Unit price').fill('3');
     await page.getByLabel('Credit Sale').check();

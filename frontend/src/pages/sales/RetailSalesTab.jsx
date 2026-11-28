@@ -42,7 +42,10 @@ function SalesScreenTab() {
   const { user } = useAuth();
   const canSell = RECORD_SALE_ROLES.includes(user?.role);
   const [department] = useRetailDept();
-  const { rows: products } = useApi(`/retail/products?department=${department}`, [department]);
+  const [warehouseId, setWarehouseId] = useState('');
+  // Only products that have stock in the chosen warehouse are offered, with the quantity on hand.
+  const productsUrl = warehouseId ? `/retail/products?department=${department}&warehouse_id=${warehouseId}` : null;
+  const { rows: products } = useApi(productsUrl, [productsUrl]);
   const { rows: warehouses } = useApi(`/retail/warehouses?department=${department}`, [department]);
 
   const [customerId, setCustomerId] = useState('');
@@ -56,7 +59,6 @@ function SalesScreenTab() {
   const customerLookupUrl = debouncedCustomerSearch.length >= 2
     ? `/retail/customers/search?q=${encodeURIComponent(debouncedCustomerSearch)}` : null;
   const { rows: customerResults, loading: customersLoading } = useApi(customerLookupUrl, [customerLookupUrl]);
-  const [warehouseId, setWarehouseId] = useState('');
   const [items, setItems] = useState([{ product_id: '', quantity: '', unit_price: '', discount: '' }]);
   const [orderDiscount, setOrderDiscount] = useState('');
   const [tax, setTax] = useState('');
@@ -146,7 +148,7 @@ function SalesScreenTab() {
             </div>
             <div className="form-field">
               <label>Warehouse</label>
-              <select required value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)}>
+              <select required value={warehouseId} onChange={(e) => { setWarehouseId(e.target.value); setItems((prev) => prev.map((it) => ({ ...it, product_id: '' }))); }}>
                 <option value="">Select…</option>
                 {warehouses?.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
               </select>
@@ -158,9 +160,9 @@ function SalesScreenTab() {
           <div className="form-section__title">Items</div>
           {items.map((it, i) => (
             <div key={i} style={{ display: 'flex', gap: 10, marginBottom: 10, alignItems: 'center' }}>
-              <select required value={it.product_id} onChange={(e) => updateItem(i, 'product_id', e.target.value)} style={{ flex: 2 }}>
-                <option value="">Product…</option>
-                {products?.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.unit})</option>)}
+              <select required value={it.product_id} disabled={!warehouseId} onChange={(e) => updateItem(i, 'product_id', e.target.value)} style={{ flex: 2 }}>
+                <option value="">{!warehouseId ? 'Select a warehouse first…' : products && !products.length ? 'No stock in this warehouse' : 'Product…'}</option>
+                {products?.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.unit}) — in stock: {Number(p.stock)}</option>)}
               </select>
               <input required type="number" step="0.01" placeholder="Qty" value={it.quantity} onChange={(e) => updateItem(i, 'quantity', e.target.value)} style={{ flex: 1 }} />
               <input required type="number" step="0.01" placeholder="Unit price" value={it.unit_price} onChange={(e) => updateItem(i, 'unit_price', e.target.value)} style={{ flex: 1 }} />

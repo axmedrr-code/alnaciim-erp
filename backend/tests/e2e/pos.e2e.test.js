@@ -34,6 +34,11 @@ const { start } = require('./harness');
   r = await api('cash', 'GET', '/retail/products?department=bottled_water'); rep('POS product list shows bottled-water products only', r.s === 200 && r.d.some((p) => p.id === BOT) && !r.d.some((p) => p.id === ICE || p.id === BULK));
   r = await api('cash', 'GET', '/retail/products?department=bulk_water'); rep('Bulk water is not a POS department (400)', r.s === 400);
   r = await api('cash', 'GET', '/retail/warehouses?department=ice'); rep('POS warehouse list only offers stores that hold ice', r.s === 200 && r.d.some((w) => w.id === W));
+  r = await api('cash', 'GET', `/retail/products?department=bottled_water&warehouse_id=${W}`); rep('POS product list for a warehouse shows only products that have stock there, with the quantity', r.s === 200 && r.d.length > 0 && r.d.every((p) => Number(p.stock) > 0) && Number((r.d.find((p) => p.id === BOT) || {}).stock) === 200 && !r.d.some((p) => p.id === ICE), `[${r.s}] ${r.e || ''}`);
+  const emptyWh = (await q(`select w.id from warehouses w where w.is_active and not exists (select 1 from stock_levels sl where sl.warehouse_id = w.id and sl.quantity > 0) order by w.id limit 1`))[0];
+  if (emptyWh) { r = await api('cash', 'GET', `/retail/products?department=bottled_water&warehouse_id=${emptyWh.id}`); rep('A warehouse with no stock lists no products', r.s === 200 && r.d.length === 0); }
+  r = await api('cash', 'GET', '/retail/products?department=bottled_water&warehouse_id=abc'); rep('A non-numeric warehouse_id is refused (400)', r.s === 400);
+  r = await api('cash', 'GET', `/retail/products?department=ice&warehouse_id=${W}`); rep('The warehouse list keeps the department rule (ice products only, 100 in stock)', r.s === 200 && !r.d.some((p) => p.id === BOT) && Number((r.d.find((p) => p.id === ICE) || {}).stock) === 100);
   r = await api('cash', 'GET', `/retail/customers/search?q=${700000 + (stamp % 90000) + 1}`); rep('Cashier finds a customer by H.NO (minimal fields only)', r.s === 200 && r.d.some((c) => c.id === CU) && !('credit_limit' in (r.d[0] || {})));
   r = await api('cash', 'GET', '/retail/customers/search?q=a'); rep('A one-letter search is not allowed to dump the customer table', r.s === 200 && r.d.length <= 20);
 
@@ -94,7 +99,7 @@ const { start } = require('./harness');
   rep('Outstanding-invoices report shows the ice invoice with a balance of 40', o && Number(o.balance) === 40);
   rep('Paid-invoices report includes the cash sale and excludes the unpaid ice invoice', rpt['paid-invoices'].d.rows.some((x) => x.id === S1.id) && !rpt['paid-invoices'].d.rows.some((x) => x.id === S2.id));
   rep('Daily sales over the last 30 days total at least the 19 + 60 + 50 + 20 we rang up', rpt['daily-sales'].d.reduce((t, d) => t + Number(d.total), 0) >= 149);
-  r = await api('fin', 'GET', '/retail/reports/top-products?department=ice'); rep('Finance reads top products for one department', r.s === 200 && r.d.some((p) => p.id === ICE));
+  r = await api('fin', 'GET', '/retail/reports/top-products?department=ice'); rep('Finance reads top products for one department (ice products only; the test ice product is listed unless ten bigger sellers - left by earlier runs on the shared test database - fill the top 10)', r.s === 200 && !r.d.some((p) => p.id === BOT) && (r.d.some((p) => p.id === ICE) || r.d.length === 10));
   r = await api('sales', 'GET', '/retail/reports/cash-sales?department=ice'); rep('Department filter on a report (ice has no cash sale from us)', r.s === 200 && !r.d.rows.some((x) => x.id === S1.id));
 
   // ---------- integrity
