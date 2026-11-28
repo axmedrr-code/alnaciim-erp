@@ -8,9 +8,10 @@ import Table from '../../components/Table';
 // endpoint the Inventory module uses, just filtered and framed for a production
 // audience instead of a warehouse-keeping one.
 export default function InventoryTypeTab({ productType, label }) {
-  const { rows } = useApi('/reports/inventory');
+  const { rows, error } = useApi('/reports/inventory');
   const filtered = useMemo(() => (rows || []).filter((r) => r.product_type === productType), [rows, productType]);
 
+  if (error) return <div className="error-box">Could not load the stock: {String(error)}</div>;
   if (!rows) return <p className="muted">Loading…</p>;
 
   const skuCount = new Set(filtered.map((r) => r.sku)).size;

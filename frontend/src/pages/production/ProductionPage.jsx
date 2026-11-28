@@ -3,6 +3,8 @@ import {
   Boxes, PackageCheck, Factory, AlertOctagon, ShieldCheck, BarChart3, CalendarDays
 } from 'lucide-react';
 import GroupedTabs from '../../components/GroupedTabs';
+import { useAuth } from '../../context/AuthContext';
+import { canSee } from '../../utils/permissions';
 import ProductionDashboardTab from './ProductionDashboardTab';
 import BatchesTab from './BatchesTab';
 import RoWaterProductionTab from './RoWaterProductionTab';
@@ -68,13 +70,17 @@ const GROUPS = [
 ];
 
 export default function ProductionPage() {
+  const { user } = useAuth();
+  // Stock levels (/reports/inventory) are refused to a Technician (403), so the Materials & Goods group is not offered to
+  // roles outside the inventory-view group; it would only sit on "Loading…".
+  const groups = GROUPS.filter((g) => g.key !== 'materials' || canSee(user?.role, 'INVENTORY_VIEW'));
   return (
     <div>
       <div className="page-header">
         <h1><Factory size={22} color="var(--primary)" /> Production</h1>
         <p>RO Water, Bottled Water, and Ice — each run as its own production line.</p>
       </div>
-      <GroupedTabs groups={GROUPS} />
+      <GroupedTabs groups={groups} />
     </div>
   );
 }
