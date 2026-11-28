@@ -17,6 +17,7 @@ if (!(dbUrl.hostname.endsWith('.neon.tech') || ['localhost', '127.0.0.1'].includ
   process.exit(1);
 }
 const SSL = process.env.TEST_DATABASE_SSL === 'true';
+require('../e2e/accountCleanup').registerAccountCleanup({ db: DB, ssl: SSL, prefix: 'phase5' }); // the accounts this suite creates are deactivated when it ends
 const SECRET = crypto.randomBytes(32).toString('hex');
 const PORT = 5000 + Math.floor(Math.random() * 80);
 let passed = 0, total = 0, srv, pool;

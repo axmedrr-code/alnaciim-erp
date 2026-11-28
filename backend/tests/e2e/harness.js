@@ -10,6 +10,7 @@ const path = require('path');
 const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 const { Pool } = require('pg');
+const { registerAccountCleanup } = require('./accountCleanup');
 
 async function start(prefix, accounts, opts = {}) {
   const DB = process.env.TEST_DATABASE_URL;
@@ -67,8 +68,10 @@ async function start(prefix, accounts, opts = {}) {
     const adj = Number((await q(`select coalesce(sum(delta),0) n from (select case when movement_type='ADJUSTMENT' then 0 else 0 end delta from stock_movements where false) x`))[0].n);
     return { sl, sm: sm + adj };
   };
+  // Accounts created by a suite must not stay active in the shared test database (see accountCleanup.js).
+  const cleanup = registerAccountCleanup({ db: DB, ssl: SSL, prefix });
   const finish = async () => {
-    srv.kill(); await pool.end();
+    srv.kill(); await cleanup.run(rawQuery); await pool.end();
     console.log(`\nSUMMARY: ${pass}/${total} PASS`);
     process.exit(pass === total ? 0 : 1);
   };
