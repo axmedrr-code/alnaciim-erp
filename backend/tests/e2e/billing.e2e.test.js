@@ -122,5 +122,7 @@ const { start } = require('./harness');
   const tb = await api('fin', 'GET', '/reports/trial-balance'); rep('Trial balance balanced after all postings', tb.d.is_balanced === true);
   rep('General ledger balanced at the end', await gl());
 
+  r = await api('sales', 'GET', '/sales/orders'); rep('The order list carries the customer phone (used by the WhatsApp share, no full customer list needed)', r.s === 200 && r.d.length > 0 && 'customer_phone' in r.d[0]);
+  r = await api('cash', 'GET', '/sales/orders'); rep('A Cashier still cannot read the order list (403): the phone is not exposed to more roles', r.s === 403);
   await finish();
 })().catch((e) => { console.log('ERR', String(e.stack || e.message).replace(/postgres(ql)?:\/\/\S+/gi, '<url>')); process.exit(1); });

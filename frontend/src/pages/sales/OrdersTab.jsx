@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Plus, X, CheckCircle2, AlertCircle, Trash2, Eye } from 'lucide-react';
 import { useApi } from '../../components/useApi';
 import Table from '../../components/Table';
+import CustomerPicker from '../../components/CustomerPicker';
 import client from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import { CATEGORY_ID } from './productLines';
@@ -134,7 +135,7 @@ function OrderViewModal({ orderId, onClose }) {
 // Used both to create a new order and — when `editingOrder` is given — to edit a
 // still-pending credit order in place (PUT instead of POST). Sale type can't be
 // changed once created, since cash sales settle/post immediately at creation.
-function NewOrderForm({ customers, products, onCreated, onCancel, editingOrder, editingItems }) {
+function NewOrderForm({ products, onCreated, onCancel, editingOrder, editingItems }) {
   const isEdit = !!editingOrder;
   const [customerId, setCustomerId] = useState(editingOrder ? String(editingOrder.customer_id) : '');
   const [deliveryFee, setDeliveryFee] = useState(editingOrder ? String(editingOrder.delivery_fee) : '');
@@ -144,7 +145,10 @@ function NewOrderForm({ customers, products, onCreated, onCancel, editingOrder, 
     editingItems?.length ? editingItems.map((it) => ({ product_id: String(it.product_id), quantity: String(it.quantity), unit_price: String(it.unit_price) })) : [{ product_id: '', quantity: '', unit_price: '' }]
   );
   const [error, setError] = useState(null);
-  const customer = customers?.find((c) => c.id === Number(customerId));
+  // The customer comes from the type-ahead picker (new order) or is fetched once (editing: the customer cannot be changed).
+  const [pickedCustomer, setPickedCustomer] = useState(null);
+  const { rows: editedCustomer } = useApi(isEdit ? `/customers/${editingOrder.customer_id}` : null, [isEdit, editingOrder?.customer_id]);
+  const customer = isEdit ? editedCustomer : pickedCustomer;
 
   function updateItem(i, field, value) {
     setItems((prev) => prev.map((it, idx) => (idx === i ? { ...it, [field]: value } : it)));
@@ -192,10 +196,9 @@ function NewOrderForm({ customers, products, onCreated, onCancel, editingOrder, 
         <div className="form-grid">
           <div className="form-field span-2">
             <label>Customer</label>
-            <select required disabled={isEdit} value={customerId} onChange={(e) => setCustomerId(e.target.value)}>
-              <option value="">Select…</option>
-              {customers?.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.type}){c.hno ? ` — ${c.hno}` : ''}</option>)}
-            </select>
+            {isEdit
+              ? <input disabled value={editingOrder.customer_name || `Customer #${editingOrder.customer_id}`} />
+              : <CustomerPicker label="Order customer" required value={customerId} onChange={(id, c) => { setCustomerId(id); setPickedCustomer(c); }} />}
           </div>
           {!isEdit && (
             <>
@@ -346,7 +349,6 @@ export default function OrdersTab() {
   const { user } = useAuth();
   const canManage = ['Admin', 'Sales Manager'].includes(user?.role);
   const { rows, reload } = useApi('/sales/orders');
-  const { rows: customers } = useApi('/customers?lookup=1');
   // Bottled Water and Ice now have their own invoice-based Sales & Billing
   // screen with no dispatch step — this Orders/Dispatch flow is Route
   // Operations' back office view, so new orders here are Bulk Water only.
@@ -400,12 +402,12 @@ export default function OrdersTab() {
       </div>
 
       {showForm && (
-        <NewOrderForm customers={customers} products={products} onCreated={() => { setShowForm(false); flashSuccess('Order created.'); reload(); }} onCancel={() => setShowForm(false)} />
+        <NewOrderForm products={products} onCreated={() => { setShowForm(false); flashSuccess('Order created.'); reload(); }} onCancel={() => setShowForm(false)} />
       )}
 
       {editing && (
         <NewOrderForm
-          customers={customers} products={products}
+          products={products}
           editingOrder={editing.order} editingItems={editing.items}
           onCreated={() => { setEditing(null); flashSuccess('Order updated.'); reload(); }}
           onCancel={() => setEditing(null)}
@@ -421,7 +423,6 @@ export default function OrdersTab() {
           </thead>
           <tbody>
             {rows?.map((o) => {
-              const customer = customers?.find((c) => c.id === o.customer_id);
               return (
                 <tr key={o.id}>
                   <td>{o.invoice_hno || '—'}</td>
@@ -435,7 +436,7 @@ export default function OrdersTab() {
                   <td style={{ display: 'flex', gap: 6 }}>
                     <button className="btn-icon" title="View" onClick={() => setViewingId(o.id)}><Eye size={13} /></button>
                     <button className="btn secondary" onClick={() => openInvoice(o.id)}>PDF</button>
-                    <button className="btn secondary" onClick={() => shareInvoiceOnWhatsApp(o, customer?.phone)}>WhatsApp</button>
+                    <button className="btn secondary" onClick={() => shareInvoiceOnWhatsApp(o, o.customer_phone)}>WhatsApp</button>
                   </td>
                   {canManage && (
                     <td>
