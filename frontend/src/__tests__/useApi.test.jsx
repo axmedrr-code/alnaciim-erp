@@ -37,4 +37,16 @@ describe('useApi', () => {
     expect(result.current.error).toBeNull();
     expect(result.current.rows).toEqual([1]);
   });
+
+  it('a reload() kept from an earlier render fetches the current url, not the old one', async () => {
+    client.get.mockImplementation((url) => Promise.resolve({ data: { data: [url] } }));
+    const { result, rerender } = renderHook(({ url }) => useApi(url, [url]), { initialProps: { url: '/x?status=open' } });
+    await waitFor(() => expect(result.current.rows).toEqual(['/x?status=open']));
+    const oldReload = result.current.reload; // what an event handler created during the first render still holds
+    rerender({ url: '/x?status=investigating' });
+    await waitFor(() => expect(result.current.rows).toEqual(['/x?status=investigating']));
+    await act(async () => { oldReload(); });
+    await waitFor(() => expect(client.get).toHaveBeenLastCalledWith('/x?status=investigating'));
+    expect(result.current.rows).toEqual(['/x?status=investigating']);
+  });
 });

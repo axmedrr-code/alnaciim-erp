@@ -10,12 +10,17 @@ export function useApi(url, deps = []) {
   // Only the newest request may write its result: when the filter changes quickly, a slower earlier answer must not
   // overwrite the newer one (the screen would show the old filter's list under the new filter's tab).
   const latest = useRef(0);
+  // A reload() kept by an event handler from an earlier render must still fetch the CURRENT url: otherwise "Investigate"
+  // followed at once by a filter change reloads the old filter's list over the new one.
+  const urlRef = useRef(url);
+  urlRef.current = url;
 
   const reload = useCallback(() => {
     const mine = ++latest.current;
-    if (!url) { setRows(null); setLoading(false); return; }
+    const current = urlRef.current;
+    if (!current) { setRows(null); setLoading(false); return; }
     setLoading(true);
-    client.get(url)
+    client.get(current)
       .then((res) => { if (mine === latest.current) { setRows(res.data.data); setError(null); } })
       .catch((err) => { if (mine === latest.current) setError(err.response?.data?.error || err.message); })
       .finally(() => { if (mine === latest.current) setLoading(false); });
