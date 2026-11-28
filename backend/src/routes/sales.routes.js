@@ -85,7 +85,7 @@ router.get('/orders', requireRole(...PERM.SALES_FIN), asyncHandler(async (req, r
   const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
 
   const { rows } = await pool.query(
-    `SELECT so.*, c.name AS customer_name, u.full_name AS sales_rep_name
+    `SELECT so.*, c.name AS customer_name, c.phone AS customer_phone, u.full_name AS sales_rep_name
      FROM sales_orders so
      JOIN customers c ON c.id = so.customer_id
      LEFT JOIN users u ON u.id = so.sales_rep_id
