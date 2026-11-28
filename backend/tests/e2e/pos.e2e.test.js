@@ -114,5 +114,30 @@ const { start } = require('./harness');
   const tb = await api('fin', 'GET', '/reports/trial-balance'); rep('Trial balance balanced', tb.d.is_balanced === true);
   rep('General ledger balanced at the end', await gl());
 
+  // ---------- business line (last: its accepted sales move stock and cash, which the checks above count): Ice customers are not mixed with Bottled Water customers
+  const CICE = await mkC(7), CBTL = await mkC(8), CBOTH = await mkC(9); // single digits: the customer code is limited to 20 characters
+  const hnoOf = async (id) => (await q('select hno from customers where id=$1', [id]))[0].hno;
+  r = await api('sales', 'PUT', `/customers/${CICE}`, { business_line: 'ice' }); rep('A Sales Manager sets a customer as an Ice customer', r.s === 200 && r.d.business_line === 'ice', `[${r.s}] ${r.e || ''}`);
+  r = await api('sales', 'PUT', `/customers/${CBTL}`, { business_line: 'bottled_water' }); rep('...and another as a Bottled Water customer', r.s === 200 && r.d.business_line === 'bottled_water');
+  r = await api('sales', 'PUT', `/customers/${CBOTH}`, { business_line: 'both' }); rep('...and one that buys both', r.s === 200 && r.d.business_line === 'both');
+  r = await api('sales', 'PUT', `/customers/${CBTL}`, { business_line: 'ice-cream' }); rep('An unknown business line is refused (400)', r.s === 400);
+  r = await api('cash', 'PUT', `/customers/${CBTL}`, { business_line: 'ice' }); rep('A Cashier cannot change a customer business line (403)', r.s === 403);
+  const find = async (dept, id) => { const x = await api('cash', 'GET', `/retail/customers/search?q=${await hnoOf(id)}${dept ? `&department=${dept}` : ''}`); return x.s === 200 && x.d.some((c) => c.id === id); };
+  rep('On the Ice screen the Ice customer is found', await find('ice', CICE));
+  rep('On the Bottled Water screen the Ice customer is NOT found', !(await find('bottled_water', CICE)));
+  rep('On the Bottled Water screen the Bottled Water customer is found', await find('bottled_water', CBTL));
+  rep('On the Ice screen the Bottled Water customer is NOT found', !(await find('ice', CBTL)));
+  rep('A customer that buys both is found on both screens', (await find('ice', CBOTH)) && (await find('bottled_water', CBOTH)));
+  rep('A customer who is not classified yet is found on both screens', (await find('ice', CU)) && (await find('bottled_water', CU)));
+  rep('Without a department the old behaviour stays (everyone is found)', (await find(null, CICE)) && (await find(null, CBTL)));
+  r = await api('cash', 'GET', '/retail/customers/search?q=70&department=bulk_water'); rep('An unknown department on the customer search is refused (400)', r.s === 400);
+  const stockBefore = await stock(BOT, W);
+  r = await sale('cash', { customer_id: CICE }); rep('A Bottled Water sale to an Ice customer is refused with a clear message (400)', r.s === 400 && /registered as a Ice customer/.test(r.e || '') && /Both/.test(r.e || ''), `[${r.s}] ${r.e || ''}`);
+  r = await sale('cash', { customer_id: CBTL, department: 'ice', items: [{ product_id: ICE, quantity: 1, unit_price: 3 }] }); rep('An Ice sale to a Bottled Water customer is refused (400)', r.s === 400 && /registered as a Bottled Water customer/.test(r.e || ''), `[${r.s}] ${r.e || ''}`);
+  rep('Nothing was recorded or taken from stock by the refused sales', (await stock(BOT, W)) === stockBefore);
+  r = await sale('cash', { customer_id: CBOTH }); rep('A sale to a customer who buys both is accepted', r.s === 201, `[${r.s}] ${r.e || ''}`);
+  r = await sale('cash', { customer_id: CBTL }); rep('A Bottled Water sale to a Bottled Water customer is accepted', r.s === 201, `[${r.s}] ${r.e || ''}`);
+  r = await api('sales', 'PUT', `/customers/${CICE}`, { business_line: null }); rep('The business line can be cleared again (not classified)', r.s === 200 && r.d.business_line === null);
+
   await finish();
 })().catch((e) => { console.log('ERR', String(e.stack || e.message).replace(/postgres(ql)?:\/\/\S+/gi, '<url>')); process.exit(1); });

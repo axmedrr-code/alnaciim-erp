@@ -57,9 +57,16 @@ function SalesScreenTab() {
     return () => clearTimeout(timer);
   }, [customerSearch]);
   const customerLookupUrl = debouncedCustomerSearch.length >= 2
-    ? `/retail/customers/search?q=${encodeURIComponent(debouncedCustomerSearch)}` : null;
+    ? `/retail/customers/search?q=${encodeURIComponent(debouncedCustomerSearch)}&department=${department}` : null;
   const { rows: customerResults, loading: customersLoading } = useApi(customerLookupUrl, [customerLookupUrl]);
   const [items, setItems] = useState([{ product_id: '', quantity: '', unit_price: '', discount: '' }]);
+  // Ice and Bottled Water are separate businesses: switching the department clears the customer, warehouse and products chosen
+  // for the other one, so an Ice customer is never carried over to a Bottled Water sale (and the other way round).
+  useEffect(() => {
+    setCustomerId(''); setSelectedCustomer(null); setCustomerSearch(''); setDebouncedCustomerSearch('');
+    setWarehouseId('');
+    setItems((prev) => prev.map((it) => ({ ...it, product_id: '' })));
+  }, [department]);
   const [orderDiscount, setOrderDiscount] = useState('');
   const [tax, setTax] = useState('');
   const [paymentType, setPaymentType] = useState('cash');

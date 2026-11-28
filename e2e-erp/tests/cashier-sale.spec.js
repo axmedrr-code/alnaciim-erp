@@ -32,6 +32,26 @@ test.describe('Cashier: retail cash sale', () => {
     await expect(products.locator('option', { hasText: 'E2E PET Preform' })).toHaveCount(0); // not a retail product
   });
 
+  test('Ice and Bottled Water customers are not mixed: each is found only under its own department', async ({ page }) => {
+    await openSalesScreen(page);
+    const search = page.getByPlaceholder('Search by HNO, name, or phone…');
+    const department = page.locator('.toolbar', { hasText: 'Department' }).locator('select').first();
+    // Bottled Water (the default): the Bottled Water customer is found, the Ice customer is not
+    await search.fill('99000');
+    await expect(page.getByRole('button', { name: /E2E Test Customer/ })).toBeVisible();
+    await expect(page.getByRole('button', { name: /E2E Ice Shop/ })).toHaveCount(0);
+    // Ice: the other way round
+    await department.selectOption({ label: 'Ice' });
+    await search.fill('99000');
+    await expect(page.getByRole('button', { name: /E2E Ice Shop/ })).toBeVisible();
+    await expect(page.getByRole('button', { name: /E2E Test Customer/ })).toHaveCount(0);
+    // a customer chosen on Ice is dropped when the department changes back
+    await page.getByRole('button', { name: /E2E Ice Shop/ }).click();
+    await expect(page.getByText('Selected customer')).toBeVisible();
+    await department.selectOption({ label: 'Bottled Water' });
+    await expect(page.getByText('Selected customer')).toHaveCount(0);
+  });
+
   test('the Cashier sees the four sales tabs and no Reports tab', async ({ page }) => {
     await loginOk(page, 'cashier');
     await page.goto('/sales');
