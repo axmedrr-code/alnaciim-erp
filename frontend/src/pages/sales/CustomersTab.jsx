@@ -4,7 +4,8 @@ import Table from '../../components/Table';
 import client from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 
-const EMPTY_FORM = { code: '', name: '', type: 'retail', phone: '', city: '', qaade_id: '' };
+const EMPTY_FORM = { code: '', name: '', type: 'retail', phone: '', city: '', qaade_id: '', business_line: '' };
+const BUSINESS_LINES = [['', 'Not classified'], ['ice', 'Ice'], ['bottled_water', 'Bottled Water'], ['both', 'Both']];
 const STATUS_BADGE = { active: 'ok', inactive: 'low', suspended: 'pending', closed: 'low' };
 
 function StatementModal({ customerId, onClose }) {
@@ -88,13 +89,18 @@ export default function CustomersTab() {
     e.preventDefault();
     setError(null);
     try {
-      await client.post('/customers', { ...form, qaade_id: form.qaade_id ? Number(form.qaade_id) : undefined });
+      await client.post('/customers', { ...form, qaade_id: form.qaade_id ? Number(form.qaade_id) : undefined, business_line: form.business_line || null });
       setForm(EMPTY_FORM);
       setShowForm(false);
       reload();
     } catch (err) {
       setError(err.response?.data?.error || 'Failed to create customer');
     }
+  }
+
+  async function updateBusinessLine(id, business_line) {
+    try { await client.put(`/customers/${id}`, { business_line: business_line || null }); setError(null); reload(); }
+    catch (err) { setError(err.response?.data?.error || 'Could not change the business line'); }
   }
 
   async function updateStatus(id, status) {
@@ -107,6 +113,7 @@ export default function CustomersTab() {
       <div className="toolbar">
         {canEdit && <button className="btn" onClick={() => setShowForm((s) => !s)}>{showForm ? 'Cancel' : '+ New Customer'}</button>}
       </div>
+      {error && !showForm && <div className="error-box">{error}</div>}
 
       {showForm && (
         <form className="stacked-form card" onSubmit={handleSubmit}>
@@ -123,6 +130,11 @@ export default function CustomersTab() {
           </label>
           <label>Phone<input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} /></label>
           <label>City<input value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} /></label>
+          <label>Business line
+            <select value={form.business_line} onChange={(e) => setForm({ ...form, business_line: e.target.value })}>
+              {BUSINESS_LINES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            </select>
+          </label>
           <label>Qaade (Route)
             <select value={form.qaade_id} onChange={(e) => setForm({ ...form, qaade_id: e.target.value })}>
               <option value="">Unassigned</option>
@@ -136,7 +148,7 @@ export default function CustomersTab() {
       <div className="card table-wrap">
         <table>
           <thead>
-            <tr><th>HNO</th><th>Code</th><th>Name</th><th>Type</th><th>Phone</th><th>City</th><th>Qaade</th><th>Credit Limit</th><th>Status</th><th style={{ minWidth: 180 }}>Actions</th></tr>
+            <tr><th>HNO</th><th>Code</th><th>Name</th><th>Type</th><th>Phone</th><th>City</th><th>Qaade</th><th>Business line</th><th>Credit Limit</th><th>Status</th><th style={{ minWidth: 180 }}>Actions</th></tr>
           </thead>
           <tbody>
             {rows?.map((c) => (
@@ -148,6 +160,13 @@ export default function CustomersTab() {
                 <td>{c.phone}</td>
                 <td>{c.city}</td>
                 <td>{c.qaade_name || '—'}</td>
+                <td>
+                  {canEdit ? (
+                    <select aria-label={`Business line of ${c.name}`} value={c.business_line || ''} onChange={(e) => updateBusinessLine(c.id, e.target.value)} style={{ padding: '2px 6px' }}>
+                      {BUSINESS_LINES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                    </select>
+                  ) : (BUSINESS_LINES.find(([v]) => v === (c.business_line || ''))?.[1])}
+                </td>
                 <td>${Number(c.credit_limit).toFixed(2)}</td>
                 <td>
                   {canEdit ? (

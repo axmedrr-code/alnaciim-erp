@@ -121,14 +121,14 @@ router.get('/:id', requireRole(...PERM.SALES_FIN), asyncHandler(async (req, res)
 // HNO is issued once, automatically, at registration — mirroring the
 // predecessor system's permanent customer account number.
 router.post('/', requireRole('Admin', 'Sales Manager'), validate(schemas.customerCreate), asyncHandler(async (req, res) => {
-  const { code, name, type, phone, email, address, city, credit_limit, payment_terms_days, sales_rep_id, qaade_id } = req.body;
+  const { code, name, type, phone, email, address, city, credit_limit, payment_terms_days, sales_rep_id, qaade_id, business_line } = req.body;
 
   const result = await withTransaction(async (client) => {
     const hno = await nextHno(client, 'customer');
     const { rows } = await client.query(
-      `INSERT INTO customers (code, hno, name, type, phone, email, address, city, credit_limit, payment_terms_days, sales_rep_id, qaade_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
-      [code, hno, name, type, phone || null, email || null, address || null, city || null, credit_limit || 0, payment_terms_days || 0, sales_rep_id || null, qaade_id || null]
+      `INSERT INTO customers (code, hno, name, type, phone, email, address, city, credit_limit, payment_terms_days, sales_rep_id, qaade_id, business_line)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
+      [code, hno, name, type, phone || null, email || null, address || null, city || null, credit_limit || 0, payment_terms_days || 0, sales_rep_id || null, qaade_id || null, business_line || null]
     );
     await logAudit(client, { userId: req.user.id, action: 'CREATE', entityType: 'customer', entityId: rows[0].id, newValue: rows[0] });
     return rows[0];
@@ -138,7 +138,7 @@ router.post('/', requireRole('Admin', 'Sales Manager'), validate(schemas.custome
 }));
 
 router.put('/:id', requireRole('Admin', 'Sales Manager'), validate(schemas.customerUpdate), asyncHandler(async (req, res) => {
-  const fields = ['name', 'type', 'phone', 'email', 'address', 'city', 'credit_limit', 'payment_terms_days', 'sales_rep_id', 'qaade_id', 'status', 'is_active'];
+  const fields = ['name', 'type', 'phone', 'email', 'address', 'city', 'credit_limit', 'payment_terms_days', 'sales_rep_id', 'qaade_id', 'business_line', 'status', 'is_active'];
   const updates = [];
   const params = [];
   for (const f of fields) {

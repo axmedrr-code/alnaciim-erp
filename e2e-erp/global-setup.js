@@ -82,6 +82,11 @@ module.exports = async () => {
     const cust = (await q(`insert into customers (code, name, hno, type, credit_limit, status) values ('E2E-CUST', 'E2E Test Customer', '990001', 'retail', 0, 'active')
                            on conflict (code) do update set status = 'active' returning id`))[0].id;
 
+    // an Ice customer: found on the Ice screen only (the Bottled Water customer above is E2E-CUST)
+    await pool.query(`insert into customers (code, name, hno, type, credit_limit, status, business_line) values ('E2E-ICECUST', 'E2E Ice Shop', '990002', 'retail', 0, 'active', 'ice')
+                      on conflict (code) do update set status = 'active', business_line = 'ice'`);
+    await pool.query(`update customers set business_line = 'bottled_water' where code = 'E2E-CUST'`);
+
     process.env.E2E_FIXTURES = JSON.stringify({ dept, RM, FG, bottle, preform, cust, machine, supplier, stamp });
   } finally {
     await pool.end();

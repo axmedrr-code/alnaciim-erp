@@ -101,17 +101,26 @@ router.get('/warehouses', requireRole(...PERM.RETAIL_OPS), asyncHandler(async (r
 router.get('/customers/search', requireRole(...PERM.RETAIL_OPS), asyncHandler(async (req, res) => {
   const search = buildRetailCustomerSearch(req.query.q);
   if (!search) return res.json({ data: [], error: null });
+  // ?department=ice|bottled_water: only the customers of that business (plus the ones not classified yet, who are offered in both,
+  // and the ones that buy both). Ice customers are never offered on the Bottled Water screen and the other way round.
+  let deptKey = null;
+  if (req.query.department !== undefined && req.query.department !== '') {
+    const dept = findDepartment(req.query.department);
+    if (!dept) throw new ApiError(400, 'department must be bottled_water or ice');
+    deptKey = dept.key;
+  }
   const { rows } = await pool.query(
-    `SELECT c.id, c.name, c.hno, c.phone
+    `SELECT c.id, c.name, c.hno, c.phone, c.business_line
      FROM customers c
      WHERE c.status = 'active'
+       AND ($4::text IS NULL OR c.business_line IS NULL OR c.business_line IN ('both', $4::text))
        AND (c.name ILIKE $1 OR COALESCE(c.phone, '') ILIKE $1
             OR regexp_replace(COALESCE(c.hno, ''), '[,\\s]', '', 'g') ILIKE $2)
      ORDER BY CASE
        WHEN regexp_replace(COALESCE(c.hno, ''), '[,\\s]', '', 'g') = $3 THEN 0
        WHEN c.name ILIKE $1 THEN 1 ELSE 2 END, c.name
      LIMIT 20`,
-    [search.likeQuery, search.compactLikeQuery, search.compactQuery]
+    [search.likeQuery, search.compactLikeQuery, search.compactQuery, deptKey]
   );
   res.json({ data: rows, error: null });
 }));
@@ -140,6 +149,14 @@ router.post('/sales', requireRole(...RECORD_SALE_ROLES), asyncHandler(async (req
     );
     if (matching.length !== productIds.length) {
       throw new ApiError(400, `Every item on a ${dept.label} sale must be a ${dept.label} product.`);
+    }
+
+    // A customer registered for the other business cannot be sold to here (set it to Both if they buy both).
+    const { rows: custRows } = await client.query('SELECT name, business_line FROM customers WHERE id = $1', [customer_id]);
+    const line = custRows[0] && custRows[0].business_line;
+    if (line && line !== 'both' && line !== dept.key) {
+      const own = RETAIL_DEPARTMENTS.find((d) => d.key === line);
+      throw new ApiError(400, `${custRows[0].name} is registered as a ${own ? own.label : line} customer, so this ${dept.label} sale is refused. If the customer buys both, ask the Sales Manager to set the business line to Both.`);
     }
 
     const order = await createSalesOrderFromItems(client, {
