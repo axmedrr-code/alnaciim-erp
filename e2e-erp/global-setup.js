@@ -10,7 +10,8 @@ const backend = (m) => require(path.join(__dirname, '..', 'backend', 'node_modul
 const USERS = [
   ['cashier', 'Cashier'], ['store', 'Storekeeper', 'rm'], ['store2', 'Storekeeper', 'fg'], ['head', 'Department Head', null, true],
   ['opm', 'Operation Manager'], ['fin', 'Finance Officer'], ['coll', 'Collector'], ['de', 'Data Entry Operator'],
-  ['admin', 'Admin'], ['pw', 'Cashier']
+  ['admin', 'Admin'], ['pw', 'Cashier'],
+  ['pm1', 'Production Manager'], ['pm2', 'Production Manager'], ['tech', 'Technician'], ['rsup', 'Route Supervisor']
 ];
 
 module.exports = async () => {
@@ -62,10 +63,22 @@ module.exports = async () => {
     // reset to a known level each run (the movement row records the fixture, the level is what the tests assert on)
     await setStock(bottle, FG, 200);
     await setStock(preform, RM, 500);
+    // a filling line and a bill of materials (1 preform per bottle box) for the production flow
+    const machine = (await q(`insert into machines (code, name, type, warehouse_id, status) values ('E2E-FILL', 'E2E Filling Line', 'FILLING_LINE', $1, 'operational')
+                              on conflict (code) do update set status = 'operational', name = 'E2E Filling Line', type = 'FILLING_LINE' returning id`, [FG]))[0].id;
+    const bom = (await q(`insert into bill_of_materials (product_id, name, is_active) values ($1, 'E2E Bottle BOM', true)
+                          on conflict (product_id) do update set is_active = true, name = 'E2E Bottle BOM' returning id`, [bottle]))[0].id;
+    await pool.query('delete from bom_items where bom_id = $1', [bom]);
+    await pool.query('insert into bom_items (bom_id, raw_material_product_id, quantity_per_unit) values ($1, $2, 1)', [bom, preform]);
+    // a truck and a route run so a logistics incident can be linked to a route
+    const truck = (await q(`insert into trucks (plate_number, truck_code, model, status) values ('E2E-TRK', 'E2E-TRK', 'E2E truck', 'active')
+                            on conflict (plate_number) do update set status = 'active' returning id`))[0].id;
+    await pool.query(`insert into route_runs (route_number, route_date, truck_id, driver_id, created_by) values ('E2E-RT-1', current_date, $1, $2, $2)
+                      on conflict (route_number) do nothing`, [truck, admin]);
     const cust = (await q(`insert into customers (code, name, hno, type, credit_limit, status) values ('E2E-CUST', 'E2E Test Customer', '990001', 'retail', 0, 'active')
                            on conflict (code) do update set status = 'active' returning id`))[0].id;
 
-    process.env.E2E_FIXTURES = JSON.stringify({ dept, RM, FG, bottle, preform, cust, stamp });
+    process.env.E2E_FIXTURES = JSON.stringify({ dept, RM, FG, bottle, preform, cust, machine, stamp });
   } finally {
     await pool.end();
   }
