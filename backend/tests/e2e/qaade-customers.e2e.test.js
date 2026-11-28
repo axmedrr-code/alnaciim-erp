@@ -106,6 +106,14 @@ const { start } = require('./harness');
   r = await api('rsup', 'GET', '/qaades/99999999/performance'); rep('Performance of an unknown qaade -> 404', r.s === 404);
   r = await api('rsup', 'GET', `/qaades/${Q1.id}`); rep('Qaade detail lists its customers', r.s === 200 && r.d.customers.length === 3);
 
+  // ---------- light pick-list (?lookup=1): no price / balance / last-delivery sub-queries
+  r = await api('sales', 'GET', '/customers?lookup=1&limit=5'); rep('Light customer list: only the pick-list fields, no balance/price sub-queries', r.s === 200 && r.d.length > 0 && r.d.length <= 5 && Object.keys(r.d[0]).sort().join() === 'hno,id,name,phone,qaade_id,status,type' && !('outstanding_balance' in r.d[0]));
+  r = await api('sales', 'GET', '/customers?lookup=1&search=' + encodeURIComponent(C1.name)); rep('Light customer list honours search', r.s === 200 && r.d.some((c) => c.id === C1.id));
+  r = await api('sales', 'GET', '/customers?lookup=1&limit=5&search=' + encodeURIComponent(C1.hno)); rep('Light customer list can be searched by HNO', r.s === 200 && r.d.some((c) => c.id === C1.id), `hno=${C1.hno} [${r.s}]`);
+  r = await api('sales', 'GET', '/customers?search=' + encodeURIComponent(C1.hno) + '&limit=5'); rep('The full list is still searched by name/code only (no change)', r.s === 200 && !r.d.some((c) => c.id === C1.id && c.name.toLowerCase().indexOf(String(C1.hno).toLowerCase()) < 0 && String(c.code || '').toLowerCase().indexOf(String(C1.hno).toLowerCase()) < 0));
+  r = await api('drv', 'GET', '/customers?lookup=1&limit=5'); rep('Driver keeps the HNO-only rule on the light list too (400)', r.s === 400);
+  r = await api('cash', 'GET', '/customers?lookup=1&limit=3'); rep('The light list does not widen access: a Cashier is still refused (403)', r.s === 403);
+
   // ---------- statements + integrity
   r = await api('fin', 'GET', `/customers/${C1.id}/statement`); rep('The customer statement ends at the ledger balance: invoices 50 + 20, payments 20 + 20 = 30', r.s === 200 && Math.abs(Number(r.d.closing_balance) - 30) < 0.005, `closing=${r.d && r.d.closing_balance}`);
   r = await api('fin', 'GET', `/customers/${C1.id}/activity`); rep('The activity feed lists orders and payments', r.s === 200 && r.d.activity.length >= 3);

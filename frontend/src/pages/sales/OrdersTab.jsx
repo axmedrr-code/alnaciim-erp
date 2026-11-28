@@ -346,7 +346,7 @@ export default function OrdersTab() {
   const { user } = useAuth();
   const canManage = ['Admin', 'Sales Manager'].includes(user?.role);
   const { rows, reload } = useApi('/sales/orders');
-  const { rows: customers } = useApi('/customers');
+  const { rows: customers } = useApi('/customers?lookup=1');
   // Bottled Water and Ice now have their own invoice-based Sales & Billing
   // screen with no dispatch step — this Orders/Dispatch flow is Route
   // Operations' back office view, so new orders here are Bulk Water only.
