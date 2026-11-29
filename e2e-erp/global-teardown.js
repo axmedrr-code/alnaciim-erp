@@ -11,7 +11,7 @@ const CLEANUP = [
   `update suppliers set is_active = false where code = 'E2E-SUP'`,
   `update machines set status = 'retired' where code = 'E2E-FILL'`,
   `update trucks set status = 'inactive' where plate_number = 'E2E-TRK'`,
-  `update customers set status = 'inactive', is_active = false where code in ('E2E-CUST', 'E2E-ICECUST', 'E2E-DRUMCUST')`,
+  `update customers set status = 'inactive', is_active = false where code in ('E2E-CUST', 'E2E-ICECUST', 'E2E-DRUMCUST') or code like 'E2E-BL-%'`,
   `update bill_of_materials set is_active = false where name = 'E2E Bottle BOM'`,
   `update departments set is_active = false where code = 'E2E-DEPT'`
 ];

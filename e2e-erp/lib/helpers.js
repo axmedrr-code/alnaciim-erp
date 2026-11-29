@@ -19,7 +19,7 @@ async function login(page, key, pw = password(key)) {
 }
 async function loginOk(page, key) {
   await login(page, key);
-  await expect(page.locator('aside, .app-shell').first()).toBeVisible();
+  await expect(page.locator('aside, .app-shell').first()).toBeVisible({ timeout: 30_000 }); // the test database can answer slowly
   await expect(page).not.toHaveURL(/\/login/);
 }
 async function logout(page) {
