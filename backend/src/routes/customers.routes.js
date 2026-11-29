@@ -58,7 +58,7 @@ router.get('/', requireRole(...CUSTOMER_READ_ROLES), asyncHandler(async (req, re
   } else if (search) {
     params.push(`%${search}%`);
     // The light pick-list (?lookup=1) is also searched by HNO and phone, as a person looks a customer up by any of them.
-    conditions.push(req.query.lookup && !access.hnoOnly
+    conditions.push((req.query.lookup || req.query.offset !== undefined) && !access.hnoOnly
       ? `(c.name ILIKE $${params.length} OR c.code ILIKE $${params.length} OR c.hno ILIKE $${params.length} OR c.phone ILIKE $${params.length})`
       : `(c.name ILIKE $${params.length} OR c.code ILIKE $${params.length})`);
   }
@@ -73,9 +73,16 @@ router.get('/', requireRole(...CUSTOMER_READ_ROLES), asyncHandler(async (req, re
       : `(c.business_line IS NULL OR c.business_line IN ('both', $${params.length}))`);
   }
   const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+  // ?limit=N&offset=M (the Customers screen): one page of the list plus the total, searched by name, code, HNO and phone.
+  let pageOffset = null;
+  if (req.query.offset !== undefined && !access.hnoOnly) {
+    pageOffset = Number(req.query.offset);
+    if (!Number.isInteger(pageOffset) || pageOffset < 0) throw new ApiError(400, 'offset must be a whole number from 0');
+  }
   // Optional row cap (an integer 1-50, so it is safe to inline); the POS suggestion list uses 8.
   const requestedLimit = Math.min(Math.max(parseInt(limit, 10) || 0, 0), access.maxResults);
   const rowLimit = access.hnoOnly ? (requestedLimit || access.maxResults) : requestedLimit;
+  const finalLimit = rowLimit || (pageOffset !== null ? 25 : 0); // a page without a limit is 25 rows
   const customerColumns = access.hnoOnly
     ? 'c.id, c.hno, c.name, c.type, c.phone, c.guarantor_name, c.guarantor_phone, c.status'
     : 'c.*';
@@ -113,9 +120,13 @@ router.get('/', requireRole(...CUSTOMER_READ_ROLES), asyncHandler(async (req, re
              WHERE so.customer_id = c.id AND cat.name = 'Bulk Water' AND so.status = 'delivered'
             ) AS last_delivery_date
      FROM customers c LEFT JOIN qaades q ON q.id = c.qaade_id
-     ${where} ORDER BY ${suggestOrder || (hno_like ? 'c.hno' : 'c.name')}${rowLimit ? ` LIMIT ${rowLimit}` : ''}`,
+     ${where} ORDER BY ${suggestOrder || (hno_like ? 'c.hno' : 'c.name')}${pageOffset !== null ? ', c.id' : ''}${finalLimit ? ` LIMIT ${finalLimit}` : ''}${pageOffset ? ` OFFSET ${pageOffset}` : ''}`,
     params
   );
+  if (pageOffset !== null) {
+    const { rows: counted } = await pool.query(`SELECT count(*)::int AS total FROM customers c ${where}`, params);
+    return res.json({ data: rows, total: counted[0].total, error: null });
+  }
   res.json({ data: rows, error: null });
 }));
 

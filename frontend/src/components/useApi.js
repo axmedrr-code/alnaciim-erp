@@ -5,6 +5,7 @@ import client from '../api/client';
 // `deps` re-triggers the fetch (e.g. when a filter changes).
 export function useApi(url, deps = []) {
   const [rows, setRows] = useState(null);
+  const [meta, setMeta] = useState(null); // the rest of the response (for example the total of a paged list)
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(true);
   // Only the newest request may write its result: when the filter changes quickly, a slower earlier answer must not
@@ -21,7 +22,7 @@ export function useApi(url, deps = []) {
     if (!current) { setRows(null); setLoading(false); return; }
     setLoading(true);
     client.get(current)
-      .then((res) => { if (mine === latest.current) { setRows(res.data.data); setError(null); } })
+      .then((res) => { if (mine === latest.current) { setRows(res.data.data); setMeta(res.data); setError(null); } })
       .catch((err) => { if (mine === latest.current) setError(err.response?.data?.error || err.message); })
       .finally(() => { if (mine === latest.current) setLoading(false); });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -29,5 +30,5 @@ export function useApi(url, deps = []) {
 
   useEffect(() => { reload(); }, [reload]);
 
-  return { rows, loading, error, reload };
+  return { rows, loading, error, reload, meta };
 }

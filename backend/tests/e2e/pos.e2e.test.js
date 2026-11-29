@@ -148,6 +148,15 @@ const { start } = require('./harness');
   rep('The Bulk Water pick-list does NOT offer an Ice or a Bottled Water customer', !(await lookup('bulk_water', CICE)) && !(await lookup('bulk_water', CBTL)));
   rep('The Ice pick-list does NOT offer a Bulk Water customer but offers the Ice one', !(await lookup('ice', CBULK)) && (await lookup('ice', CICE)));
   r = await api('sales', 'GET', '/customers?lookup=1&business_line=wholesale'); rep('An unknown business_line on the pick-list is refused (400)', r.s === 400);
+  // the Customers screen: one page of the list with the total, searched by name, code, HNO and phone
+  r = await api('sales', 'GET', '/customers?limit=5&offset=0'); const pg1 = r;
+  rep('The Customers list returns one page (at most 5 rows) and the total', r.s === 200 && r.d.length === 5 && Number.isInteger(r.b.total) && r.b.total > 5, `[${r.s}] ${JSON.stringify(r.b).slice(0, 80)}`);
+  r = await api('sales', 'GET', '/customers?limit=5&offset=5'); rep('The next page is different (stable order by name, then id)', r.s === 200 && r.d.length === 5 && !r.d.some((c) => pg1.d.some((x) => x.id === c.id)));
+  r = await api('sales', 'GET', `/customers?limit=5&offset=0&search=${await hnoOf(CBULK)}`); rep('The page is searched by HNO and has its own total', r.s === 200 && r.d.some((c) => c.id === CBULK) && r.b.total >= 1 && r.b.total <= 50);
+  r = await api('sales', 'GET', '/customers?limit=5&offset=999999999'); rep('A page past the end is empty, the total stays', r.s === 200 && r.d.length === 0 && r.b.total > 5);
+  r = await api('sales', 'GET', '/customers?limit=5&offset=-1'); rep('A negative offset is refused (400)', r.s === 400);
+  r = await api('sales', 'GET', '/customers?limit=500&offset=0'); rep('The page size is capped (50)', r.s === 200 && r.d.length <= 50);
+  r = await api('drv', 'GET', '/customers?limit=5&offset=0'); rep('The Driver HNO-only rule is not widened by paging (400)', r.s === 400);
   // an inactive customer is not offered by the pick-list when it asks for active ones (as the Orders and Customer Tanks screens do)
   r = await api('sales', 'PUT', `/customers/${CBULK}`, { status: 'inactive' }); rep('A customer can be made inactive', r.s === 200 && r.d.status === 'inactive');
   const lookupStatus = async (id, withStatus) => { const x = await api('sales', 'GET', `/customers?lookup=1&limit=20&business_line=bulk_water${withStatus ? '&status=active' : ''}&search=${await hnoOf(id)}`); return x.s === 200 && x.d.some((c) => c.id === id); };
