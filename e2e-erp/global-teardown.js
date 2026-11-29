@@ -6,7 +6,7 @@ const { assertTestDatabase } = require('./lib/guard');
 
 const CLEANUP = [
   `update users set is_active = false where email like 'e2e.%@alnaciim.test'`,
-  `update warehouses set is_active = false where code in ('E2E-RM', 'E2E-FG')`,
+  `update warehouses set is_active = false where code in ('E2E-RM', 'E2E-FG', 'TRK-E2E-TRK')`,
   `update products set is_active = false where sku in ('E2E-BOTTLE', 'E2E-PREFORM')`,
   `update suppliers set is_active = false where code = 'E2E-SUP'`,
   `update machines set status = 'retired' where code = 'E2E-FILL'`,
