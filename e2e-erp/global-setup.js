@@ -12,7 +12,7 @@ const USERS = [
   ['opm', 'Operation Manager'], ['fin', 'Finance Officer'], ['coll', 'Collector'], ['de', 'Data Entry Operator'],
   ['admin', 'Admin'], ['pw', 'Cashier'],
   ['pm1', 'Production Manager'], ['pm2', 'Production Manager'], ['tech', 'Technician'], ['rsup', 'Route Supervisor'],
-  ['proc', 'Procurement Officer']
+  ['proc', 'Procurement Officer'], ['sales', 'Sales Manager']
 ];
 
 module.exports = async () => {
