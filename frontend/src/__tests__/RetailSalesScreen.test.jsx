@@ -94,3 +94,44 @@ describe('Retail sales screen: customers follow the department', () => {
   });
 });
 
+// Receive Payment and Customer Statement follow the department too.
+describe('Retail Receive Payment / Statement: customers follow the department', () => {
+  const FOUND = { id: 31, hno: '77', name: 'Hodan Shop', phone: '064', outstanding_balance: 5, department_balances: [{ key: 'bottled_water', label: 'Bottled Water', balance: 5 }] };
+  beforeEach(() => {
+    client.get.mockImplementation((url) => {
+      const u = String(url);
+      if (u.startsWith('/retail/warehouses')) return send([]);
+      if (u.startsWith('/billing/customers/search')) return send([FOUND]);
+      return send([]);
+    });
+  });
+  async function openTab(name) {
+    render(<AuthProvider><RetailSalesTab /></AuthProvider>);
+    fireEvent.click(await screen.findByRole('button', { name }));
+  }
+
+  it('Receive Payment asks for the customers of the selected department and drops the customer when it changes', async () => {
+    localStorage.setItem('user', JSON.stringify({ id: 1, fullName: 'T', role: 'Cashier' }));
+    await openTab('Receive Payment');
+    fireEvent.change(screen.getByPlaceholderText('Search by invoice number, customer, or phone…'), { target: { value: 'hodan' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    expect(await screen.findByText('Hodan Shop')).toBeInTheDocument();
+    expect(urls()).toContain('/billing/customers/search?q=hodan&business_line=bottled_water');
+    fireEvent.change(screen.getAllByRole('combobox')[0], { target: { value: 'ice' } }); // Department
+    await waitFor(() => expect(screen.queryByText('Hodan Shop')).not.toBeInTheDocument());
+    expect(screen.getByPlaceholderText('Search by invoice number, customer, or phone…')).toHaveValue('');
+    fireEvent.change(screen.getByPlaceholderText('Search by invoice number, customer, or phone…'), { target: { value: 'baraf' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    await waitFor(() => expect(urls()).toContain('/billing/customers/search?q=baraf&business_line=ice'));
+  });
+
+  it('Customer Statement asks for the customers of the selected department too', async () => {
+    localStorage.setItem('user', JSON.stringify({ id: 1, fullName: 'T', role: 'Cashier' }));
+    await openTab('Customer Statement');
+    fireEvent.change(screen.getByPlaceholderText('Search by HNO, name, or phone…'), { target: { value: 'hodan' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    expect(await screen.findByText('Hodan Shop')).toBeInTheDocument();
+    expect(urls()).toContain('/billing/customers/search?q=hodan&business_line=bottled_water');
+  });
+});
+

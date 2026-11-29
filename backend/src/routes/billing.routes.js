@@ -409,6 +409,15 @@ router.get('/customers/search', requireRole(...PERM.BILLING_VIEW, 'Cashier'), as
                    JOIN categories cat ON cat.id = pr.category_id
                    WHERE soi.sales_order_id = so.id AND cat.name = ANY($${deptIdx}))`
     : '';
+  // ?business_line=ice|bottled_water (the Retail Receive Payment / Statement screens): only the customers of that business, plus the ones not
+  // classified yet and the ones that buy both; Bulk Water (tank / drum) customers are never offered there.
+  let lineClause = '';
+  if (req.query.business_line !== undefined && req.query.business_line !== '') {
+    const line = String(req.query.business_line);
+    if (!['ice', 'bottled_water'].includes(line)) throw new ApiError(400, 'business_line must be ice or bottled_water');
+    params.push(line);
+    lineClause = `AND (c.business_line IS NULL OR c.business_line IN ('both', $${params.length}))`;
+  }
   const { rows } = await pool.query(
     `SELECT c.id, c.hno, c.name, c.phone, c.status,
             COALESCE((SELECT SUM(${balanceSql(deptIdx)}) FROM sales_orders so WHERE so.customer_id = c.id AND so.status NOT IN ('cancelled','reversed')), 0) AS outstanding_balance,
@@ -418,9 +427,10 @@ router.get('/customers/search', requireRole(...PERM.BILLING_VIEW, 'Cashier'), as
             (SELECT MAX(p.payment_date) FROM payments p JOIN sales_orders so ON so.id = p.sales_order_id
              WHERE so.customer_id = c.id AND p.voided_at IS NULL ${lastPaymentRetailOnly}) AS last_payment_date
      FROM customers c
-     WHERE regexp_replace(c.hno, '[,\\s]', '', 'g') = regexp_replace($1, '[,\\s]', '', 'g')
+     WHERE (regexp_replace(c.hno, '[,\\s]', '', 'g') = regexp_replace($1, '[,\\s]', '', 'g')
         OR c.phone ILIKE $2 OR c.name ILIKE $2
-        OR EXISTS (SELECT 1 FROM sales_orders so WHERE so.customer_id = c.id AND so.invoice_hno ILIKE $2 ${retailInvoiceOnly})
+        OR EXISTS (SELECT 1 FROM sales_orders so WHERE so.customer_id = c.id AND so.invoice_hno ILIKE $2 ${retailInvoiceOnly}))
+       ${lineClause}
      ORDER BY c.name LIMIT 20`,
     params
   );
