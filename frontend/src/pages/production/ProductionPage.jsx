@@ -18,6 +18,7 @@ import MachinesTab from './MachinesTab';
 import DowntimeTab from './DowntimeTab';
 import QualityControlTab from './QualityControlTab';
 import ProductionReportsTab from './ProductionReportsTab';
+import MaterialWastageTab from './MaterialWastageTab';
 
 // A Manufacturing Execution System reads as separate stations, not one CRUD table.
 // RO Water, Bottled Water, and Ice each get their own scoped dashboard (own KPIs, own
@@ -65,7 +66,10 @@ const GROUPS = [
   },
   {
     key: 'reports', label: 'Reports', icon: BarChart3,
-    items: [{ key: 'reports', label: 'Production Reports', Component: ProductionReportsTab }]
+    items: [
+      { key: 'reports', label: 'Production Reports', Component: ProductionReportsTab },
+      { key: 'material-wastage', label: 'Material Wastage', Component: MaterialWastageTab }
+    ]
   }
 ];
 
