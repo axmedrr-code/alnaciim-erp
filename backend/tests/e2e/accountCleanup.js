@@ -14,7 +14,7 @@ const TRUCK_RX = "'^(E2E|TST|UATWF|WSEP|PWB|TR[0-9]|TW-T|QCA?-[0-9]|TMT|SL-[0-9]
 // [sql, takes the account pattern as $1]
 const STATEMENTS = [
   [`UPDATE users SET is_active = false WHERE is_active AND email LIKE $1 AND email LIKE '%@alnaciim.test'`, true],
-  [`UPDATE warehouses SET is_active = false WHERE is_active AND (name ~* ${RX} OR code ~* ${RX})`, false],
+  [`UPDATE warehouses SET is_active = false WHERE is_active AND (name ~* ${RX} OR code ~* ${RX} OR code ~* '^TRK-(E2E|TST|UATWF|WSEP|PWB)')`, false], // incl. the stock place of a test truck
   [`UPDATE products SET is_active = false WHERE is_active AND (name ~* ${RX} OR sku ~* ${RX})`, false],
   [`UPDATE suppliers SET is_active = false WHERE is_active AND (name ~* ${RX} OR code ~* ${RX})`, false],
   [`UPDATE customers SET status = 'inactive', is_active = false WHERE status = 'active' AND (name ~* ${RX} OR code ~* ${RX})`, false],

@@ -76,6 +76,16 @@ module.exports = async () => {
                             on conflict (plate_number) do update set status = 'active' returning id`))[0].id;
     await pool.query(`insert into route_runs (route_number, route_date, truck_id, driver_id, created_by) values ('E2E-RT-1', current_date, $1, $2, $2)
                       on conflict (route_number) do nothing`, [truck, admin]);
+    // the truck-cartons flow starts from an empty truck: close an open load left by an earlier run and clear what a shortage left on the truck
+    await pool.query(`update truck_carton_loads set status = 'returned', returned_at = now(), returned_by = $2 where truck_id = $1 and status = 'loaded'`, [truck, admin]);
+    const cargo = (await q('select cargo_warehouse_id from trucks where id = $1', [truck]))[0].cargo_warehouse_id;
+    if (cargo) {
+      const left = Number((await q('select coalesce(sum(quantity),0) n from stock_levels where product_id = $1 and warehouse_id = $2', [bottle, cargo]))[0].n);
+      if (left > 0) { // a signed adjustment keeps the stock and the movement ledger in step
+        await pool.query(`update stock_levels set quantity = 0, updated_at = now() where product_id = $1 and warehouse_id = $2`, [bottle, cargo]);
+        await pool.query(`insert into stock_movements (product_id, warehouse_id, movement_type, quantity, reference_type, performed_by, notes, signed_quantity) values ($1,$2,'ADJUSTMENT',$3,'adjustment',$4,'E2E fixture: truck cleared',$5)`, [bottle, cargo, left, admin, -left]);
+      }
+    }
     // a supplier for the purchase-order flow
     const supplier = (await q(`insert into suppliers (code, name, category, is_active) values ('E2E-SUP', 'E2E Supplier', 'raw_material', true)
                                on conflict (code) do update set is_active = true, name = 'E2E Supplier' returning id`))[0].id;
