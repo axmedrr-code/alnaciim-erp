@@ -164,6 +164,15 @@ const { start } = require('./harness');
   rep('Without the status filter the inactive customer is still listed (the Customers screen manages them)', await lookupStatus(CBULK, false));
   r = await api('sales', 'PUT', `/customers/${CBULK}`, { status: 'active' }); rep('...and can be made active again', r.s === 200 && r.d.status === 'active');
   rep('Once active again the pick-list offers it', await lookupStatus(CBULK, true));
+  // Retail Receive Payment / Customer Statement search (billing search with business_line): the same separation
+  const billFind = async (who, line, id) => { const x = await api(who, 'GET', `/billing/customers/search?q=${await hnoOf(id)}${line ? `&business_line=${line}` : ''}`); return x.s === 200 && x.d.some((c) => c.id === id); };
+  for (const who of ['cash', 'fin']) {
+    rep(`${who}: payment search on the Ice screen finds the Ice customer`, await billFind(who, 'ice', CICE));
+    rep(`${who}: ...and not the Bottled Water customer or the Bulk Water customer`, !(await billFind(who, 'ice', CBTL)) && !(await billFind(who, 'ice', CBULK)));
+    rep(`${who}: payment search on the Bottled Water screen finds Bottled Water and Both, not Ice or Bulk Water`, (await billFind(who, 'bottled_water', CBTL)) && (await billFind(who, 'bottled_water', CBOTH)) && !(await billFind(who, 'bottled_water', CICE)) && !(await billFind(who, 'bottled_water', CBULK)));
+  }
+  rep('Without business_line the payment search behaves as before (finds the Bulk Water customer)', await billFind('fin', '', CBULK));
+  r = await api('cash', 'GET', `/billing/customers/search?q=${await hnoOf(CICE)}&business_line=bulk_water`); rep('An unknown business_line on the payment search is refused (400)', r.s === 400);
   r = await api('sales', 'PUT', `/customers/${CICE}`, { business_line: null }); rep('The business line can be cleared again (not classified)', r.s === 200 && r.d.business_line === null);
 
   await finish();

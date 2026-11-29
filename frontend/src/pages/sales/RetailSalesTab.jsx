@@ -297,11 +297,13 @@ function ReceivePaymentTab() {
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
   const [lastPayment, setLastPayment] = useState(null);
+  // Ice and Bottled Water are separate businesses: switching the department drops the customer chosen for the other one.
+  useEffect(() => { setQuery(''); setResults(null); setCustomer(null); setPayDept(''); setError(null); }, [department]);
 
   async function search(e) {
     e.preventDefault();
     if (!query.trim()) return;
-    const { data } = await client.get(`/billing/customers/search?q=${encodeURIComponent(query.trim())}`);
+    const { data } = await client.get(`/billing/customers/search?q=${encodeURIComponent(query.trim())}&business_line=${department}`);
     // This module never collects against Bulk Water — only show retail balances.
     const retailOnly = data.data.map((c) => ({
       ...c, department_balances: c.department_balances.filter((d) => RETAIL_DEPARTMENTS.some((r) => r.key === d.key))
@@ -332,7 +334,7 @@ function ReceivePaymentTab() {
       });
       setLastPayment({ customer, amount: amt, payments: data.data.payments });
       setAmount(''); setReferenceNumber('');
-      const { data: refreshed } = await client.get(`/billing/customers/search?q=${encodeURIComponent(customer.hno)}`);
+      const { data: refreshed } = await client.get(`/billing/customers/search?q=${encodeURIComponent(customer.hno)}&business_line=${department}`);
       const updated = refreshed.data[0];
       const retailBalances = updated.department_balances.filter((d) => RETAIL_DEPARTMENTS.some((r) => r.key === d.key));
       setCustomer({ ...updated, department_balances: retailBalances });
@@ -419,13 +421,14 @@ function CustomerStatementTab() {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState(null);
   const [selected, setSelected] = useState(null);
+  useEffect(() => { setQuery(''); setResults(null); setSelected(null); }, [department]); // the customer of the other department is dropped
   const { rows: profile } = useApi(selected ? `/retail/customers/${selected.id}/profile?department=${department}` : null, [selected, department]);
   const { rows: statement } = useApi(selected ? `/retail/customers/${selected.id}/statement` : null, [selected]);
 
   async function search(e) {
     e.preventDefault();
     if (!query.trim()) return;
-    const { data } = await client.get(`/billing/customers/search?q=${encodeURIComponent(query.trim())}`);
+    const { data } = await client.get(`/billing/customers/search?q=${encodeURIComponent(query.trim())}&business_line=${department}`);
     setResults(data.data);
   }
 
