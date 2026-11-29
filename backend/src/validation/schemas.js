@@ -572,7 +572,7 @@ const customerCreate = z.object({
     payment_terms_days: z.coerce.number().int().nonnegative().optional(),
     sales_rep_id: idOptional,
     qaade_id: idOptional,
-    business_line: z.enum(['ice', 'bottled_water', 'both']).nullable().optional()
+    business_line: z.enum(['ice', 'bottled_water', 'both', 'bulk_water']).nullable().optional()
   })
 });
 
@@ -588,7 +588,7 @@ const customerUpdate = z.object({
     payment_terms_days: z.coerce.number().int().nonnegative().optional(),
     sales_rep_id: idOptional,
     qaade_id: idOptional,
-    business_line: z.enum(['ice', 'bottled_water', 'both']).nullable().optional(),
+    business_line: z.enum(['ice', 'bottled_water', 'both', 'bulk_water']).nullable().optional(),
     status: z.enum(['active', 'inactive', 'suspended', 'closed']).optional(),
     is_active: z.boolean().optional()
   }).refine((b) => Object.keys(b).length > 0, { message: 'No fields to update' })

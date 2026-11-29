@@ -62,6 +62,16 @@ router.get('/', requireRole(...CUSTOMER_READ_ROLES), asyncHandler(async (req, re
       ? `(c.name ILIKE $${params.length} OR c.code ILIKE $${params.length} OR c.hno ILIKE $${params.length} OR c.phone ILIKE $${params.length})`
       : `(c.name ILIKE $${params.length} OR c.code ILIKE $${params.length})`);
   }
+  // ?lookup=1&business_line=ice|bottled_water|bulk_water: only the customers of that business (plus the ones not classified yet; a
+  // customer that buys 'both' Ice and Bottled Water is also offered on those two, never as a Bulk Water customer).
+  if (req.query.lookup && req.query.business_line && !access.hnoOnly) {
+    const line = String(req.query.business_line);
+    if (!['ice', 'bottled_water', 'bulk_water'].includes(line)) throw new ApiError(400, 'business_line must be ice, bottled_water or bulk_water');
+    params.push(line);
+    conditions.push(line === 'bulk_water'
+      ? `(c.business_line IS NULL OR c.business_line = $${params.length})`
+      : `(c.business_line IS NULL OR c.business_line IN ('both', $${params.length}))`);
+  }
   const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
   // Optional row cap (an integer 1-50, so it is safe to inline); the POS suggestion list uses 8.
   const requestedLimit = Math.min(Math.max(parseInt(limit, 10) || 0, 0), access.maxResults);

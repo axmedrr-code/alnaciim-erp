@@ -24,7 +24,7 @@ describe('Customer Tanks: customer search', () => {
     fireEvent.change(screen.getByLabelText('Filter by customer'), { target: { value: 'ber' } });
     expect(await screen.findByText(/Berbera Construction — 77/)).toBeInTheDocument();
     const search = urls().find((u) => u.startsWith('/customers'));
-    expect(search).toBe('/customers?lookup=1&limit=20&search=ber');
+    expect(search).toBe('/customers?lookup=1&limit=20&search=ber&business_line=bulk_water');
   });
 
   it('one letter does not search', async () => {
