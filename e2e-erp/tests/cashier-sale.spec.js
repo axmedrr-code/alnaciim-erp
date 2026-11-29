@@ -40,11 +40,13 @@ test.describe('Cashier: retail cash sale', () => {
     await search.fill('99000');
     await expect(page.getByRole('button', { name: /E2E Test Customer/ })).toBeVisible();
     await expect(page.getByRole('button', { name: /E2E Ice Shop/ })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /E2E Drum Customer/ })).toHaveCount(0); // a drum (Bulk Water) customer is never offered here
     // Ice: the other way round
     await department.selectOption({ label: 'Ice' });
     await search.fill('99000');
     await expect(page.getByRole('button', { name: /E2E Ice Shop/ })).toBeVisible();
     await expect(page.getByRole('button', { name: /E2E Test Customer/ })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /E2E Drum Customer/ })).toHaveCount(0);
     // a customer chosen on Ice is dropped when the department changes back
     await page.getByRole('button', { name: /E2E Ice Shop/ }).click();
     await expect(page.getByText('Selected customer')).toBeVisible();

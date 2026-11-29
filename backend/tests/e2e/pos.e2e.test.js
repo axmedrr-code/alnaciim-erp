@@ -132,11 +132,22 @@ const { start } = require('./harness');
   rep('Without a department the old behaviour stays (everyone is found)', (await find(null, CICE)) && (await find(null, CBTL)));
   r = await api('cash', 'GET', '/retail/customers/search?q=70&department=bulk_water'); rep('An unknown department on the customer search is refused (400)', r.s === 400);
   const stockBefore = await stock(BOT, W);
-  r = await sale('cash', { customer_id: CICE }); rep('A Bottled Water sale to an Ice customer is refused with a clear message (400)', r.s === 400 && /registered as a Ice customer/.test(r.e || '') && /Both/.test(r.e || ''), `[${r.s}] ${r.e || ''}`);
+  r = await sale('cash', { customer_id: CICE }); rep('A Bottled Water sale to an Ice customer is refused with a clear message (400)', r.s === 400 && /registered as a Ice customer/.test(r.e || '') && /change the business line/.test(r.e || ''), `[${r.s}] ${r.e || ''}`);
   r = await sale('cash', { customer_id: CBTL, department: 'ice', items: [{ product_id: ICE, quantity: 1, unit_price: 3 }] }); rep('An Ice sale to a Bottled Water customer is refused (400)', r.s === 400 && /registered as a Bottled Water customer/.test(r.e || ''), `[${r.s}] ${r.e || ''}`);
   rep('Nothing was recorded or taken from stock by the refused sales', (await stock(BOT, W)) === stockBefore);
   r = await sale('cash', { customer_id: CBOTH }); rep('A sale to a customer who buys both is accepted', r.s === 201, `[${r.s}] ${r.e || ''}`);
   r = await sale('cash', { customer_id: CBTL }); rep('A Bottled Water sale to a Bottled Water customer is accepted', r.s === 201, `[${r.s}] ${r.e || ''}`);
+  // Bulk Water (tank / drum) customers never appear on the Ice / Bottled Water screens and cannot be sold to there
+  const CBULK = await mkC(6);
+  r = await api('sales', 'PUT', `/customers/${CBULK}`, { business_line: 'bulk_water' }); rep('A Sales Manager sets a customer as a Bulk Water (drum / tank) customer', r.s === 200 && r.d.business_line === 'bulk_water', `[${r.s}] ${r.e || ''}`);
+  rep('A Bulk Water customer is NOT found on the Ice screen', !(await find('ice', CBULK)));
+  rep('A Bulk Water customer is NOT found on the Bottled Water screen', !(await find('bottled_water', CBULK)));
+  r = await sale('cash', { customer_id: CBULK }); rep('A Bottled Water sale to a Bulk Water customer is refused with a clear message (400)', r.s === 400 && /registered as a Bulk Water/.test(r.e || ''), `[${r.s}] ${r.e || ''}`);
+  const lookup = async (line, id) => { const x = await api('sales', 'GET', `/customers?lookup=1&limit=20&business_line=${line}&search=${await hnoOf(id)}`); return x.s === 200 && x.d.some((c) => c.id === id); };
+  rep('The Bulk Water pick-list finds the Bulk Water customer', await lookup('bulk_water', CBULK));
+  rep('The Bulk Water pick-list does NOT offer an Ice or a Bottled Water customer', !(await lookup('bulk_water', CICE)) && !(await lookup('bulk_water', CBTL)));
+  rep('The Ice pick-list does NOT offer a Bulk Water customer but offers the Ice one', !(await lookup('ice', CBULK)) && (await lookup('ice', CICE)));
+  r = await api('sales', 'GET', '/customers?lookup=1&business_line=wholesale'); rep('An unknown business_line on the pick-list is refused (400)', r.s === 400);
   r = await api('sales', 'PUT', `/customers/${CICE}`, { business_line: null }); rep('The business line can be cleared again (not classified)', r.s === 200 && r.d.business_line === null);
 
   await finish();

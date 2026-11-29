@@ -23,6 +23,7 @@ describe('Customers tab: business line', () => {
     renderAs('Sales Manager');
     const ice = await screen.findByLabelText('Business line of Grand Hotel Baraf');
     expect(ice).toHaveValue('ice');
+    expect([...ice.options].map((o) => o.value)).toEqual(['', 'bulk_water', 'ice', 'bottled_water', 'both']); // Bulk Water (tank / drum) is a business line too
     const shop = screen.getByLabelText('Business line of Hodan Shop');
     expect(shop).toHaveValue(''); // not classified yet
     fireEvent.change(shop, { target: { value: 'bottled_water' } });

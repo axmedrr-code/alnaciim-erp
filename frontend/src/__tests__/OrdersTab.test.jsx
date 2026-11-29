@@ -44,7 +44,7 @@ describe('Orders tab: customer search', () => {
     expect(screen.queryByText(/Tanker Delivery Fee/)).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Order customer'), { target: { value: 'berb' } });
     fireEvent.click(await screen.findByText(/Berbera Construction — 77/));
-    expect(client.get).toHaveBeenCalledWith('/customers?lookup=1&limit=20&search=berb');
+    expect(client.get).toHaveBeenCalledWith('/customers?lookup=1&limit=20&search=berb&business_line=bulk_water');
     expect(await screen.findByText(/Tanker Delivery Fee/)).toBeInTheDocument();
   });
 });

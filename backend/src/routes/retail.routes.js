@@ -156,7 +156,8 @@ router.post('/sales', requireRole(...RECORD_SALE_ROLES), asyncHandler(async (req
     const line = custRows[0] && custRows[0].business_line;
     if (line && line !== 'both' && line !== dept.key) {
       const own = RETAIL_DEPARTMENTS.find((d) => d.key === line);
-      throw new ApiError(400, `${custRows[0].name} is registered as a ${own ? own.label : line} customer, so this ${dept.label} sale is refused. If the customer buys both, ask the Sales Manager to set the business line to Both.`);
+      const ownLabel = own ? own.label : line === 'bulk_water' ? 'Bulk Water (tank / drum)' : line;
+      throw new ApiError(400, `${custRows[0].name} is registered as a ${ownLabel} customer, so this ${dept.label} sale is refused. If the customer also buys ${dept.label}, ask the Sales Manager to change the business line.`);
     }
 
     const order = await createSalesOrderFromItems(client, {

@@ -86,6 +86,9 @@ module.exports = async () => {
     await pool.query(`insert into customers (code, name, hno, type, credit_limit, status, business_line) values ('E2E-ICECUST', 'E2E Ice Shop', '990002', 'retail', 0, 'active', 'ice')
                       on conflict (code) do update set status = 'active', business_line = 'ice'`);
     await pool.query(`update customers set business_line = 'bottled_water' where code = 'E2E-CUST'`);
+    // a drum (haan) customer: Bulk Water only, never offered on the Ice / Bottled Water screens
+    await pool.query(`insert into customers (code, name, hno, type, credit_limit, status, business_line) values ('E2E-DRUMCUST', 'E2E Drum Customer', '990003', 'retail', 0, 'active', 'bulk_water')
+                      on conflict (code) do update set status = 'active', business_line = 'bulk_water'`);
 
     process.env.E2E_FIXTURES = JSON.stringify({ dept, RM, FG, bottle, preform, cust, machine, supplier, stamp });
   } finally {

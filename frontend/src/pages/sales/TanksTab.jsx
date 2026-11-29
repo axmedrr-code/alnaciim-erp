@@ -61,7 +61,7 @@ export default function TanksTab() {
     <div>
       <div className="toolbar">
         <div style={{ minWidth: 280 }}>
-          <CustomerPicker label="Filter by customer" value={customerId} onChange={(id) => setCustomerId(id)} placeholder="All customers — type 2+ letters to filter" />
+          <CustomerPicker businessLine="bulk_water" label="Filter by customer" value={customerId} onChange={(id) => setCustomerId(id)} placeholder="All customers — type 2+ letters to filter" />
         </div>
         {canEdit && <button className="btn" onClick={() => setShowForm((s) => !s)}>{showForm ? 'Cancel' : '+ New Tank'}</button>}
       </div>
@@ -71,7 +71,7 @@ export default function TanksTab() {
           {error && <div className="error-box" style={{ gridColumn: '1/-1' }}>{error}</div>}
           <label>Tank Code<input required value={form.tank_code} onChange={(e) => setForm({ ...form, tank_code: e.target.value })} /></label>
           <label>Customer
-            <CustomerPicker label="Tank customer" required value={form.customer_id} onChange={(id) => setForm((f) => ({ ...f, customer_id: id }))} />
+            <CustomerPicker businessLine="bulk_water" label="Tank customer" required value={form.customer_id} onChange={(id) => setForm((f) => ({ ...f, customer_id: id }))} />
           </label>
           <label>Type
             <select value={form.tank_type} onChange={(e) => setForm({ ...form, tank_type: e.target.value })}>

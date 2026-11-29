@@ -5,7 +5,7 @@ import client from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 
 const EMPTY_FORM = { code: '', name: '', type: 'retail', phone: '', city: '', qaade_id: '', business_line: '' };
-const BUSINESS_LINES = [['', 'Not classified'], ['ice', 'Ice'], ['bottled_water', 'Bottled Water'], ['both', 'Both']];
+const BUSINESS_LINES = [['', 'Not classified'], ['bulk_water', 'Bulk Water (tank / drum)'], ['ice', 'Ice'], ['bottled_water', 'Bottled Water'], ['both', 'Ice + Bottled Water']];
 const STATUS_BADGE = { active: 'ok', inactive: 'low', suspended: 'pending', closed: 'low' };
 
 function StatementModal({ customerId, onClose }) {

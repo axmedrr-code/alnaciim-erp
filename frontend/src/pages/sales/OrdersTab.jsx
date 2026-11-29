@@ -198,7 +198,7 @@ function NewOrderForm({ products, onCreated, onCancel, editingOrder, editingItem
             <label>Customer</label>
             {isEdit
               ? <input disabled value={editingOrder.customer_name || `Customer #${editingOrder.customer_id}`} />
-              : <CustomerPicker label="Order customer" required value={customerId} onChange={(id, c) => { setCustomerId(id); setPickedCustomer(c); }} />}
+              : <CustomerPicker businessLine="bulk_water" label="Order customer" required value={customerId} onChange={(id, c) => { setCustomerId(id); setPickedCustomer(c); }} />}
           </div>
           {!isEdit && (
             <>

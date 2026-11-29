@@ -5,7 +5,8 @@ import client from '../api/client';
 // the person types 2+ letters of the name, HNO or phone and picks one of at most 20 matches from the light list.
 //   value    - the chosen customer id ('' = none)
 //   onChange - (id as string, customer | null)
-export default function CustomerPicker({ value, onChange, placeholder = 'Search by name, HNO or phone…', required = false, label = '' }) {
+//   businessLine - 'bulk_water' | 'ice' | 'bottled_water': offer only the customers of that business (not classified ones too)
+export default function CustomerPicker({ value, onChange, placeholder = 'Search by name, HNO or phone…', required = false, label = '', businessLine = '' }) {
   const [text, setText] = useState('');
   const [chosen, setChosen] = useState(null);
   const [results, setResults] = useState(null); // null = nothing asked yet
@@ -22,13 +23,13 @@ export default function CustomerPicker({ value, onChange, placeholder = 'Search 
     const mine = ++latest.current;
     setLoading(true);
     const timer = setTimeout(() => {
-      client.get(`/customers?lookup=1&limit=20&search=${encodeURIComponent(typed)}`)
+      client.get(`/customers?lookup=1&limit=20&search=${encodeURIComponent(typed)}${businessLine ? `&business_line=${businessLine}` : ''}`)
         .then((res) => { if (mine === latest.current) { setResults(res.data.data); setError(null); } })
         .catch((err) => { if (mine === latest.current) setError(err.response?.data?.error || err.message || 'Search failed'); })
         .finally(() => { if (mine === latest.current) setLoading(false); });
     }, 250);
     return () => clearTimeout(timer);
-  }, [typed, chosen]);
+  }, [typed, chosen, businessLine]);
 
   function pick(c) { setChosen(c); setText(''); setResults(null); onChange(String(c.id), c); }
   function clear() { setChosen(null); setText(''); setResults(null); onChange('', null); }
