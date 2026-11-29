@@ -5,6 +5,10 @@ import client from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 
 const STORE_ROLES = ['Admin', 'Storekeeper', 'Inventory Manager'];
+// Rows left by the automated test suites (their accounts are all named "E2E …", their stores carry these prefixes).
+export const isTestRequisition = (r) => /^E2E /.test(r.requester_name || '');
+export const isTestWarehouse = (w) => /^(TST|E2E|PWUI)-/i.test(w.code || '') || /^(E2E|TST|UATWF|WSEP|PWUI)\b|Warehouse renamed|^Truck (E2E|TST)/i.test(w.name || '');
+const fmtQty = (n) => Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 3 });
 
 export default function MaterialIssuesTab() {
   const { user } = useAuth();
@@ -22,13 +26,30 @@ export default function MaterialIssuesTab() {
   const [detail, setDetail] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [hideTest, setHideTest] = useState(true);
+  // Stock per warehouse for the selected requisition's items: only stores that actually hold them are offered.
+  const [stockByWh, setStockByWh] = useState(null);
 
   async function loadRequisition(id) {
-    setRequisitionId(id); setEligible(null); setQuantities({}); setError('');
+    setRequisitionId(id); setEligible(null); setQuantities({}); setError(''); setWarehouseId(''); setStockByWh(null);
     if (!id || !canInspectStock) return;
     try {
       const res = await client.get('/procurement/issues/issuable/' + id);
       setEligible(res.data.data);
+      if (!canIssue) return;
+      const lines = (res.data.data.lines || []).filter((l) => l.product_id && l.available_to_issue > 0);
+      const byWh = {};
+      for (const productId of [...new Set(lines.map((l) => l.product_id))]) {
+        const levels = (await client.get('/inventory/stock-levels?product_id=' + productId)).data.data || [];
+        for (const sl of levels) {
+          if (!(Number(sl.quantity) > 0)) continue;
+          const line = lines.find((l) => Number(l.product_id) === Number(sl.product_id));
+          (byWh[sl.warehouse_id] = byWh[sl.warehouse_id] || []).push(`${line ? line.item_name : sl.product_name} ${fmtQty(sl.quantity)} ${sl.unit || ''}`.trim());
+        }
+      }
+      setStockByWh(byWh);
+      const candidates = (warehouses || []).filter((w) => w.is_active !== false && byWh[w.id] && !(hideTest && isTestWarehouse(w)));
+      if (candidates.length === 1) setWarehouseId(String(candidates[0].id));
     } catch (e) { setError(e.response?.data?.error || e.message); }
   }
 
@@ -67,7 +88,10 @@ export default function MaterialIssuesTab() {
     finally { setBusy(false); }
   }
 
-  const eligibleRequisitions = (requisitions || []).filter((r) => ['po_issued', 'fulfilled'].includes(r.status));
+  const eligibleRequisitions = (requisitions || []).filter((r) => ['po_issued', 'fulfilled'].includes(r.status) && !(hideTest && isTestRequisition(r)));
+  const warehouseOptions = stockByWh
+    ? (warehouses || []).filter((w) => w.is_active !== false && stockByWh[w.id] && !(hideTest && isTestWarehouse(w)))
+    : [];
   const issueColumns = [
     { key: 'issue_number', header: 'Issue No.' },
     { key: 'pr_number', header: 'Requisition' },
@@ -82,7 +106,12 @@ export default function MaterialIssuesTab() {
   return <div>
     {error && <div className="alert alert--error" role="alert">{error}</div>}
     {canIssue && <form className="card" onSubmit={createIssue} style={{ marginBottom: 14 }}>
-      <h3>Issue Accepted Materials to a Department</h3>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+        <h3 style={{ margin: 0 }}>Issue Accepted Materials to a Department</h3>
+        <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 12.5, fontWeight: 400 }}>
+          <input type="checkbox" checked={hideTest} onChange={(e) => { setHideTest(e.target.checked); loadRequisition(''); }} /> Hide automated-test data
+        </label>
+      </div>
       <div className="form-grid">
         <div className="form-field"><label>Approved Requisition</label>
           <select value={requisitionId} onChange={(e) => loadRequisition(e.target.value)} required>
@@ -91,9 +120,11 @@ export default function MaterialIssuesTab() {
           </select>
         </div>
         <div className="form-field"><label>Warehouse</label>
-          <select value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)} required>
-            <option value="">Select warehouse…</option>{(warehouses || []).map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+          <select value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)} required disabled={!requisitionId || !stockByWh}>
+            <option value="">{!requisitionId ? 'Choose a requisition first…' : !stockByWh ? 'Checking stock…' : warehouseOptions.length ? 'Select warehouse…' : 'No store holds these items'}</option>
+            {warehouseOptions.map((w) => <option key={w.id} value={w.id}>{w.name} — {stockByWh[w.id].join(' · ')}</option>)}
           </select>
+          {requisitionId && stockByWh && !warehouseOptions.length && <span className="muted" style={{ fontSize: 12 }}>None of the stores you can issue from has these items in stock. Receive the goods (GRN) first.</span>}
         </div>
       </div>
       {eligible?.lines?.filter((l) => l.product_id && l.available_to_issue > 0).map((line) =>
