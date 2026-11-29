@@ -56,11 +56,17 @@ test('complete with the panel: BOM preview, materials deducted, output waits for
   await expect(panel.getByRole('alert')).toContainText('raw-material warehouse');
   await panel.getByLabel('Materials taken from').selectOption({ label: s.warehouses.rm.name });
   await expect(panel.getByRole('table', { name: 'Materials to deduct' })).toContainText('20 pcs'); // 1 per unit x (18 + 2)
+  // 3 preforms burst at the blow moulder on their own: deducted on top of the BOM need, with a stage
+  const pre = s.products.preform.name;
+  await panel.getByLabel(`Lost ${pre}`).fill('3');
+  await panel.getByLabel(`Stage for ${pre}`).selectOption('blow');
+  await panel.getByLabel(`Reason for ${pre}`).fill('burst in the mould');
+  await expect(panel.getByRole('table', { name: 'Materials to deduct' })).toContainText('23 pcs');
   await panel.getByLabel('Passed').check();
   await panel.getByRole('button', { name: 'Complete batch' }).click();
   await expect(page.locator('.success-box')).toContainText('waits for another Production Manager');
 
-  expect(await stockOf(s.products.preform.id, s.warehouses.rm.id)).toBe(rmBefore - 20);
+  expect(await stockOf(s.products.preform.id, s.warehouses.rm.id)).toBe(rmBefore - 23);
   expect(await stockOf(s.products.bottle.id, s.warehouses.fg.id)).toBe(fgBefore);
   await page.getByRole('button', { name: 'All batches' }).click();
   await page.getByPlaceholder(/Search batch/).fill(s.batches.main);
@@ -81,6 +87,8 @@ test('another manager reviews the output in a panel and approves it into stock',
   await expect(panel).toContainText('two bottles cracked');
   await expect(panel).toContainText('E2E UI prod1'); // completed by
   await expect(panel.getByRole('table', { name: 'Materials used' })).toContainText(s.products.preform.name);
+  await expect(panel.getByRole('table', { name: 'Materials used' })).toContainText('Blow (preform) — burst in the mould');
+  await expect(panel.getByRole('table', { name: 'Materials used' })).toContainText('23 pcs');
   await panel.getByRole('button', { name: 'Approve into stock' }).click();
   await expect(panel.getByRole('alert')).toContainText('at least 3 characters');
   await panel.getByLabel('Reason (required)').fill('counted 18 on the pallet, QC sheet signed');

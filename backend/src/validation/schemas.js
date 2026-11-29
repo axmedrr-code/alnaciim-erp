@@ -194,6 +194,13 @@ const batchComplete = z.object({
       quantity_used: qty,
       warehouse_id: id
     })).optional(),
+    // Extra raw material lost on top of the BOM need (e.g. 20 preforms burst at blowing, 30 labels torn at labeling).
+    material_wastage: z.array(z.object({
+      product_id: id,
+      wasted_qty: qtyNonNeg,
+      stage: z.enum(['blow', 'filling', 'labeling', 'packaging', 'other']).optional().nullable(),
+      reason: z.string().trim().max(500).optional().nullable()
+    })).max(100).optional(),
     // QC must be resolved before completion. A passed batch still needs a
     // separate approval before output enters inventory.
     qc_status: z.enum(['passed', 'failed'])
