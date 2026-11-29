@@ -12,7 +12,7 @@ const CUSTOMERS = [
 ];
 beforeEach(() => {
   client.get.mockReset(); client.put.mockReset(); client.post.mockReset();
-  client.get.mockImplementation((url) => Promise.resolve({ data: { data: String(url).startsWith('/customers') ? CUSTOMERS : [] } }));
+  client.get.mockImplementation((url) => Promise.resolve({ data: { data: String(url).startsWith('/customers') ? CUSTOMERS : [], total: String(url).startsWith('/customers') ? 60 : undefined } }));
   client.put.mockResolvedValue({ data: { data: {} } });
   client.post.mockResolvedValue({ data: { data: {} } });
 });
@@ -50,5 +50,20 @@ describe('Customers tab: business line', () => {
     await screen.findByText('Grand Hotel Baraf');
     expect(screen.queryByLabelText('Business line of Grand Hotel Baraf')).not.toBeInTheDocument();
     expect(screen.getAllByText('Ice').length).toBeGreaterThan(0);
+  });
+
+  it('the list is paged and searched on the server, not loaded whole', async () => {
+    renderAs('Sales Manager');
+    await screen.findByLabelText('Business line of Grand Hotel Baraf');
+    expect(client.get).toHaveBeenCalledWith('/customers?limit=25&offset=0');
+    expect(screen.getByText(/Showing 1–25 of 60/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    await waitFor(() => expect(client.get).toHaveBeenCalledWith('/customers?limit=25&offset=25'));
+    expect(await screen.findByText(/Showing 26–50 of 60/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    expect(await screen.findByText(/Showing 51–60 of 60/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Search customers'), { target: { value: '1412' } });
+    await waitFor(() => expect(client.get).toHaveBeenCalledWith('/customers?limit=25&offset=0&search=1412')); // a search starts again from the first page
   });
 });

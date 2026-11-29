@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useApi } from '../../components/useApi';
 import Table from '../../components/Table';
 import client from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 
 const EMPTY_FORM = { code: '', name: '', type: 'retail', phone: '', city: '', qaade_id: '', business_line: '' };
+const PAGE_SIZE = 25;
 const BUSINESS_LINES = [['', 'Not classified'], ['bulk_water', 'Bulk Water (tank / drum)'], ['ice', 'Ice'], ['bottled_water', 'Bottled Water'], ['both', 'Ice + Bottled Water']];
 const STATUS_BADGE = { active: 'ok', inactive: 'low', suspended: 'pending', closed: 'low' };
 
@@ -77,7 +78,17 @@ function ActivityModal({ customerId, onClose }) {
 export default function CustomersTab() {
   const { user } = useAuth();
   const canEdit = ['Admin', 'Sales Manager'].includes(user?.role);
-  const { rows, reload } = useApi('/customers');
+  // The company has ~14,000 customers: the list is searched and shown one page at a time.
+  const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [page, setPage] = useState(0);
+  useEffect(() => {
+    const timer = setTimeout(() => { setDebouncedSearch(search.trim()); setPage(0); }, 300);
+    return () => clearTimeout(timer);
+  }, [search]);
+  const listUrl = `/customers?limit=${PAGE_SIZE}&offset=${page * PAGE_SIZE}${debouncedSearch ? `&search=${encodeURIComponent(debouncedSearch)}` : ''}`;
+  const { rows, reload, loading, meta } = useApi(listUrl, [listUrl]);
+  const total = meta?.total ?? rows?.length ?? 0;
   const { rows: qaades } = useApi('/qaades');
   const [form, setForm] = useState(EMPTY_FORM);
   const [showForm, setShowForm] = useState(false);
@@ -112,6 +123,7 @@ export default function CustomersTab() {
     <div>
       <div className="toolbar">
         {canEdit && <button className="btn" onClick={() => setShowForm((s) => !s)}>{showForm ? 'Cancel' : '+ New Customer'}</button>}
+        <input aria-label="Search customers" placeholder="Search by name, code, HNO or phone…" value={search} onChange={(e) => setSearch(e.target.value)} style={{ minWidth: 280 }} />
       </div>
       {error && !showForm && <div className="error-box">{error}</div>}
 
@@ -188,7 +200,16 @@ export default function CustomersTab() {
             ))}
           </tbody>
         </table>
-        {!rows?.length && <p className="muted">No customers yet.</p>}
+        {loading && !rows ? <p className="muted">Loading…</p> : !rows?.length && <p className="muted">{debouncedSearch ? 'No customer matches the search.' : 'No customers yet.'}</p>}
+        {total > 0 && (
+          <div className="toolbar" style={{ justifyContent: 'space-between', marginTop: 10 }}>
+            <span className="muted">Showing {page * PAGE_SIZE + 1}–{Math.min((page + 1) * PAGE_SIZE, total)} of {total.toLocaleString()}</span>
+            <span style={{ display: 'flex', gap: 6 }}>
+              <button className="btn secondary" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>Previous</button>
+              <button className="btn secondary" disabled={(page + 1) * PAGE_SIZE >= total} onClick={() => setPage((p) => p + 1)}>Next</button>
+            </span>
+          </div>
+        )}
       </div>
 
       {statementCustomerId && <StatementModal customerId={statementCustomerId} onClose={() => setStatementCustomerId(null)} />}
