@@ -148,6 +148,13 @@ const { start } = require('./harness');
   rep('The Bulk Water pick-list does NOT offer an Ice or a Bottled Water customer', !(await lookup('bulk_water', CICE)) && !(await lookup('bulk_water', CBTL)));
   rep('The Ice pick-list does NOT offer a Bulk Water customer but offers the Ice one', !(await lookup('ice', CBULK)) && (await lookup('ice', CICE)));
   r = await api('sales', 'GET', '/customers?lookup=1&business_line=wholesale'); rep('An unknown business_line on the pick-list is refused (400)', r.s === 400);
+  // an inactive customer is not offered by the pick-list when it asks for active ones (as the Orders and Customer Tanks screens do)
+  r = await api('sales', 'PUT', `/customers/${CBULK}`, { status: 'inactive' }); rep('A customer can be made inactive', r.s === 200 && r.d.status === 'inactive');
+  const lookupStatus = async (id, withStatus) => { const x = await api('sales', 'GET', `/customers?lookup=1&limit=20&business_line=bulk_water${withStatus ? '&status=active' : ''}&search=${await hnoOf(id)}`); return x.s === 200 && x.d.some((c) => c.id === id); };
+  rep('The pick-list for active customers does NOT offer the inactive customer', !(await lookupStatus(CBULK, true)));
+  rep('Without the status filter the inactive customer is still listed (the Customers screen manages them)', await lookupStatus(CBULK, false));
+  r = await api('sales', 'PUT', `/customers/${CBULK}`, { status: 'active' }); rep('...and can be made active again', r.s === 200 && r.d.status === 'active');
+  rep('Once active again the pick-list offers it', await lookupStatus(CBULK, true));
   r = await api('sales', 'PUT', `/customers/${CICE}`, { business_line: null }); rep('The business line can be cleared again (not classified)', r.s === 200 && r.d.business_line === null);
 
   await finish();

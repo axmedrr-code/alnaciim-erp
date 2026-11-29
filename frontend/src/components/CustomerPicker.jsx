@@ -23,7 +23,7 @@ export default function CustomerPicker({ value, onChange, placeholder = 'Search 
     const mine = ++latest.current;
     setLoading(true);
     const timer = setTimeout(() => {
-      client.get(`/customers?lookup=1&limit=20&search=${encodeURIComponent(typed)}${businessLine ? `&business_line=${businessLine}` : ''}`)
+      client.get(`/customers?lookup=1&limit=20&search=${encodeURIComponent(typed)}${businessLine ? `&business_line=${businessLine}` : ''}&status=active`) // an inactive customer is never offered
         .then((res) => { if (mine === latest.current) { setResults(res.data.data); setError(null); } })
         .catch((err) => { if (mine === latest.current) setError(err.response?.data?.error || err.message || 'Search failed'); })
         .finally(() => { if (mine === latest.current) setLoading(false); });
