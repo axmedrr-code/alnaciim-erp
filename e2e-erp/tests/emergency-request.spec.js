@@ -92,3 +92,30 @@ test('the storekeeper follows it: approved, with both signatures in the approval
   await expect(history.locator('code').first()).toContainText('…'); // signature hash shown
   await logout(page);
 });
+
+test('Finance and a logistics role follow the request: they see it with its progress, and can do nothing to it', async ({ page }) => {
+  for (const who of ['fin', 'de']) { // Finance Officer and Data Entry Operator (logistics)
+    await loginOk(page, who);
+    await openByTitle(page, 'Everything I can see');
+    const tracker = page.getByRole('list', { name: 'Request progress' });
+    await expect(tracker).toBeVisible();
+    await expect(tracker.getByRole('listitem')).toHaveCount(7);
+    await expect(tracker.locator('li[data-state="done"]')).toHaveCount(3); // submitted, Department Head, Operation Manager
+    await expect(tracker.locator('li[data-state="current"]')).toContainText('Sourcing'); // waiting to be assigned
+    await expect(page.getByRole('button', { name: /Approve|Cancel request|Edit|Assign|Submit/ })).toHaveCount(0); // read-only
+    await logout(page);
+  }
+});
+
+test('the Operation Manager and Finance get the overview of every department', async ({ page }) => {
+  for (const who of ['opm', 'fin']) {
+    await loginOk(page, who);
+    await page.goto('/requisitions');
+    await page.getByRole('button', { name: 'Overview by department' }).click();
+    const table = page.getByRole('table', { name: 'Requests by department' });
+    await expect(table).toBeVisible();
+    await expect(table.getByRole('row', { name: /E2E Test Department/ })).toBeVisible();
+    await logout(page);
+  }
+});
+

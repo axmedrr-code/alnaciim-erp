@@ -34,7 +34,8 @@ const ACCOUNTS = [
   ['req1', 'Technician', 1], ['req1b', 'Technician', 1], ['head1', 'Department Head', 1],
   ['req2', 'Sales Manager', 2], ['head2', 'Department Head', 2],
   ['ops', 'Operation Manager', 9], ['officer', 'Procurement Officer', 4], ['officer2', 'Procurement Officer', 4],
-  ['fin', 'Finance Officer', 8], ['store', 'Storekeeper', 6], ['nodept', 'Cashier', null]
+  ['fin', 'Finance Officer', 8], ['store', 'Storekeeper', 6], ['nodept', 'Cashier', null],
+  ['rsup', 'Route Supervisor', 3], ['sup', 'Supervisor', 3], ['de', 'Data Entry Operator', 3]
 ];
 
 (async () => {
@@ -195,6 +196,32 @@ const ACCOUNTS = [
   // ---------- audit trail
   const aud = await q(`select action, actor_role from procurement_audit_logs where entity_type='requisition' and entity_id=$1 order by id`, [pr.id]);
   rep('Audit log has create, update, submit, review, approve, assign and attach entries for the requisition', ['create', 'update', 'submission:submitted', 'dept_review:approved', 'ops_approval:approved', 'assignment:assigned', 'attach'].every((a) => aud.some((x) => x.action === a)), aud.map((a) => a.action).join(','));
+
+  // ---------- read-only view for Finance and the logistics roles, and the progress tracker
+  const wide = (await mk('req2', { department_id: 2, title: 'Sales vehicle service' })).b.data; // a draft of another department
+  const wideSub = (await mk('req2', { department_id: 2, title: 'Sales printer ink' })).b.data;
+  r = await api('req2', 'POST', `/${wideSub.id}/submit`, {}); rep('A request is submitted for the visibility checks', r.s === 200 && r.b.data.status === 'submitted', `[${r.s}]`);
+  for (const who of ['fin', 'rsup', 'sup', 'de']) {
+    rep(`${who}: sees another department's SUBMITTED request (read-only, every stage)`, (await see(who, wideSub.id)) === 200);
+    rep(`${who}: does NOT see another person's draft (404)`, (await see(who, wide.id)) === 404);
+    const ids = await listIds(who, '');
+    rep(`${who}: the list has the submitted request and not the draft`, ids.includes(wideSub.id) && !ids.includes(wide.id));
+    r = await api(who, 'POST', `/${wideSub.id}/review`, { decision: 'approve' }); rep(`${who}: cannot review it (403)`, r.s === 403, `[${r.s}]`);
+    r = await api(who, 'POST', `/${wideSub.id}/cancel`, {}); rep(`${who}: cannot cancel it (403)`, r.s === 403, `[${r.s}]`);
+    r = await api(who, 'PUT', `/${wideSub.id}`, { title: 'changed by a viewer', justification: 'a valid body, so only the permission can refuse it', priority: 'high', required_date: '2026-12-15', lines: LINES }); rep(`${who}: cannot edit it (403)`, r.s === 403, `[${r.s}]`);
+    r = await api(who, 'POST', `/${wideSub.id}/approve`, { decision: 'approve' }); rep(`${who}: cannot approve it (403)`, r.s === 403, `[${r.s}]`);
+    r = await api(who, 'POST', `/${wideSub.id}/assign`, { assigned_to: U.officer.id }); rep(`${who}: cannot assign it (403)`, r.s === 403, `[${r.s}]`);
+    r = await api(who, 'GET', `/${wideSub.id}`); rep(`${who}: the detail offers no action`, r.s === 200 && Object.values(r.b.data.actions).every((v) => v === false));
+  }
+  rep('A Cashier (no wider role) still sees only their own requests (404 on a request of another department)', (await see('nodept', wideSub.id)) === 404);
+  r = await api('rsup', 'GET', '/summary'); rep('Summary: a logistics role gets the per-department counts', r.s === 200 && r.b.data.some((x) => x.department_id === 2 && x.status === 'submitted' && x.n >= 1), `[${r.s}]`);
+  r = await api('nodept', 'GET', '/summary'); rep('Summary: a Cashier only counts their own (none here)', r.s === 200 && r.b.data.length === 0);
+  r = await api('req2', 'GET', `/${wideSub.id}`); const prog = r.b.data.progress;
+  rep('Progress tracker: 7 stages, Submitted done, Department Head current', prog.stages.length === 7 && prog.stages[0].state === 'done' && prog.stages[1].state === 'current' && /Waiting for the Department Head/.test(prog.stages[1].note) && prog.stages[2].state === 'todo' && prog.ended === null);
+  r = await api('ops', 'GET', `/${pr.id}`); const p2 = r.b.data.progress;
+  rep('Progress tracker for the request in sourcing: submitted, department and operation manager done, sourcing current with the officer', p2.stages.slice(0, 3).every((x) => x.state === 'done') && p2.stages[0].by && p2.stages[1].by && p2.stages[2].by && p2.stages[3].state === 'current' && /Procurement Officer/.test(p2.stages[3].note) && p2.stages[4].state === 'todo');
+  r = await api('req2', 'POST', `/${wideSub.id}/cancel`, {}); r = await api('req2', 'GET', `/${wideSub.id}`);
+  rep('Progress tracker for a cancelled request: stopped at the first stage that was not done, the rest waiting', r.b.data.progress.ended === 'cancelled' && r.b.data.progress.stages[1].state === 'stopped' && r.b.data.progress.stages[1].note === 'Cancelled' && r.b.data.progress.stages[2].state === 'todo');
 
   // ---------- regression: existing procurement + role gates
   const reg = async (who, p) => (await fetch(`http://localhost:${PORT}/api/v1${p}`, { headers: { Authorization: 'Bearer ' + tok[who] } })).status;

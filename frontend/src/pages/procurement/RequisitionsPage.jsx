@@ -111,6 +111,51 @@ function RequisitionForm({ initial, onSaved, onCancel }) {
 }
 
 // ------------------------------------------------------------------ detail + actions
+// ------------------------------------------------------------------ progress tracker + overview
+const STAGE_MARK = { done: '✓', current: '●', stopped: '✕', todo: '○' };
+const STAGE_COLOR = { done: 'var(--success, #15803d)', current: 'var(--primary, #0f5e75)', stopped: 'var(--danger, #b91c1c)', todo: 'var(--text-muted, #94a3b8)' };
+function ProgressTracker({ progress }) {
+  if (!progress?.stages?.length) return null;
+  return (
+    <ol aria-label="Request progress" style={{ display: 'flex', gap: 6, listStyle: 'none', padding: 0, margin: '0 0 16px', flexWrap: 'wrap' }}>
+      {progress.stages.map((st) => (
+        <li key={st.key} data-state={st.state} style={{ flex: '1 1 120px', minWidth: 110, borderTop: `3px solid ${STAGE_COLOR[st.state]}`, paddingTop: 6 }}>
+          <div style={{ fontWeight: 600, color: STAGE_COLOR[st.state] }}><span aria-hidden="true">{STAGE_MARK[st.state]}</span> {st.label}</div>
+          {st.by && <div className="muted" style={{ fontSize: 11.5 }}>{st.by}{st.at ? ` · ${stamp(st.at)}` : ''}</div>}
+          {st.note && <div style={{ fontSize: 12 }}>{st.note}</div>}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+// Requests per department and stage (what the caller may see).
+const OVERVIEW_COLUMNS = [
+  ['Waiting for Department Head', ['submitted']], ['Waiting for Operation Manager', ['dept_approved']], ['Returned', ['returned_for_revision']],
+  ['Approved / sourcing', ['approved', 'sourcing']], ['PO issued', ['po_issued']], ['Fulfilled / closed', ['fulfilled', 'closed']], ['Rejected / cancelled', ['rejected', 'cancelled']]
+];
+function Overview({ rows }) {
+  const departments = useMemo(() => {
+    const map = new Map();
+    for (const r of rows || []) {
+      if (!map.has(r.department_id)) map.set(r.department_id, { id: r.department_id, name: r.department_name, byStatus: {}, total: 0, value: 0 });
+      const d = map.get(r.department_id); d.byStatus[r.status] = (d.byStatus[r.status] || 0) + r.n; d.total += r.n; d.value += Number(r.total);
+    }
+    return [...map.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }, [rows]);
+  if (!rows) return <p className="muted">Loading…</p>;
+  if (!departments.length) return <p className="muted">No requests yet.</p>;
+  const sum = (d, list) => list.reduce((n, k) => n + (d.byStatus[k] || 0), 0);
+  return (
+    <table className="simple-table" style={{ width: '100%' }} aria-label="Requests by department">
+      <thead><tr><th>Department</th>{OVERVIEW_COLUMNS.map(([label]) => <th key={label}>{label}</th>)}<th>Total</th><th>Est. value</th></tr></thead>
+      <tbody>{departments.map((d) => (
+        <tr key={d.id}><td><strong>{d.name}</strong></td>{OVERVIEW_COLUMNS.map(([label, list]) => <td key={label}>{sum(d, list) || '—'}</td>)}<td><strong>{d.total}</strong></td><td>{money(d.value)}</td></tr>))}</tbody>
+    </table>
+  );
+}
+
+// ------------------------------------------------------------------ detail
 function RequisitionDetail({ id, onBack, onEdit }) {
   const { user } = useAuth();
   const [version, setVersion] = useState(0);
@@ -153,6 +198,7 @@ function RequisitionDetail({ id, onBack, onEdit }) {
         <button className="btn secondary" onClick={onBack}><X size={13} /> Back to list</button>
       </div>
       {error && <div className="error-box">{error}</div>}
+      <ProgressTracker progress={pr.progress} />
       <div className="form-grid" style={{ marginBottom: 14 }}>
         <div className="form-field"><label>Status</label><span className={`badge badge--${STATUS_BADGE[pr.status]}`}>{STATUS_LABEL[pr.status]}</span></div>
         <div className="form-field"><label>Department</label><span>{pr.department_name}</span></div>
@@ -231,8 +277,12 @@ export default function RequisitionsPage() {
   const [view, setView] = useState({ name: 'list' });
   const [filter, setFilter] = useState('pending');
   const [tick, setTick] = useState(0);
+  const { user } = useAuth();
+  const canOverview = ['Admin', 'Operation Manager', 'Finance Officer', 'Route Supervisor', 'Supervisor', 'Data Entry Operator'].includes(user?.role);
+  const isOverview = filter === 'overview' && canOverview;
   const query = filter === 'mine' ? '?mine=1' : filter === 'pending' ? '?pending=1' : '';
-  const { rows, loading, error } = useApi(`/procurement/requisitions${query}`, [filter, tick, view.name]);
+  const { rows, loading, error } = useApi(isOverview ? null : `/procurement/requisitions${query}`, [filter, tick, view.name]);
+  const { rows: summary, error: summaryError } = useApi(isOverview ? '/procurement/requisitions/summary' : null, [filter, tick, view.name]);
 
   const back = () => { setTick((t) => t + 1); setView({ name: 'list' }); };
   if (view.name === 'new') return <RequisitionForm onCancel={back} onSaved={(id) => { setTick((t) => t + 1); setView({ name: 'detail', id }); }} />;
@@ -246,10 +296,11 @@ export default function RequisitionsPage() {
         <button className="btn" onClick={() => setView({ name: 'new' })}><Plus size={14} /> New requisition</button>
       </div>
       <div className="toolbar">
-        {[['pending', 'Needs my action'], ['mine', 'My requests'], ['all', 'Everything I can see']].map(([k, label]) => (
+        {[['pending', 'Needs my action'], ['mine', 'My requests'], ['all', 'Everything I can see'], ...(canOverview ? [['overview', 'Overview by department']] : [])].map(([k, label]) => (
           <button key={k} className={`btn ${filter === k ? '' : 'secondary'}`} onClick={() => setFilter(k)}>{label}</button>))}
       </div>
       <div className="card">
+        {isOverview ? (summaryError ? <div className="error-box">{String(summaryError)}</div> : <Overview rows={summary} />) : <>
         {error && <div className="error-box">{error}</div>}
         {loading ? <p className="muted">Loading…</p> : !rows?.length ? <p className="muted">Nothing here yet.</p> : (
           <table className="simple-table" style={{ width: '100%' }}>
@@ -261,6 +312,7 @@ export default function RequisitionsPage() {
                 <td><span className={`badge badge--${STATUS_BADGE[r.status]}`}>{STATUS_LABEL[r.status]}</span></td></tr>))}</tbody>
           </table>
         )}
+        </>}
       </div>
     </div>
   );

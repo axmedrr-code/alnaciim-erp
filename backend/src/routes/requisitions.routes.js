@@ -78,6 +78,39 @@ async function actionsFor(client, user, pr) {
   };
 }
 
+// How far the request has got, for the progress tracker: Submitted > Department Head > Operation Manager > Sourcing > PO issued >
+// Goods received > Paid. Each stage is done / current / stopped / todo, with who and when where the records say so.
+async function progressFor(client, pr, approvals) {
+  const last = (step) => [...approvals].reverse().find((a) => a.step === step);
+  const by = (a) => (a ? { at: a.decided_at, by: a.actor_name } : {});
+  const past = (list) => list.includes(pr.status);
+  const pos = (await client.query(`SELECT id, po_number, status FROM purchase_orders WHERE requisition_id = $1 AND status NOT IN ('cancelled','reversed')`, [pr.id])).rows;
+  const invoices = pos.length
+    ? (await client.query(`SELECT status FROM supplier_invoices WHERE purchase_order_id = ANY($1::int[]) AND status <> 'voided'`, [pos.map((p) => p.id)])).rows : [];
+  const dept = last('dept_review'); const ops = last('ops_approval');
+  const sent = pos.some((p) => !['draft', 'pending_authorization'].includes(p.status));
+  const allIn = pos.length > 0 && pos.every((p) => ['received', 'invoiced', 'paid', 'closed'].includes(p.status));
+  const someIn = pos.some((p) => ['partially_received', 'received', 'invoiced', 'paid', 'closed'].includes(p.status));
+  const allPaid = invoices.length > 0 && invoices.every((i) => i.status === 'paid');
+  const somePaid = invoices.some((i) => ['partially_paid', 'paid'].includes(i.status));
+  const returned = pr.status === 'returned_for_revision';
+  const stages = [
+    { key: 'submitted', label: 'Submitted', state: pr.submitted_at ? 'done' : 'current', at: pr.submitted_at, by: pr.requester_name, note: pr.submitted_at ? null : 'Still a draft' },
+    { key: 'dept', label: 'Department Head', state: past(['dept_approved', 'approved', 'sourcing', 'po_issued', 'fulfilled', 'closed']) ? 'done' : pr.status === 'submitted' ? 'current' : 'todo', ...by(dept && dept.decision === 'approved' ? dept : null), note: pr.status === 'submitted' ? 'Waiting for the Department Head' : returned ? 'Returned for revision' : null },
+    { key: 'ops', label: 'Operation Manager', state: past(['approved', 'sourcing', 'po_issued', 'fulfilled', 'closed']) ? 'done' : pr.status === 'dept_approved' ? 'current' : 'todo', ...by(ops && ops.decision === 'approved' ? ops : null), note: pr.status === 'dept_approved' ? 'Waiting for the Operation Manager' : null },
+    { key: 'sourcing', label: 'Sourcing', state: pos.length || past(['po_issued', 'fulfilled', 'closed']) ? 'done' : past(['approved', 'sourcing']) ? 'current' : 'todo', note: past(['approved', 'sourcing']) ? (pr.assigned_to ? 'With the Procurement Officer' : 'Waiting to be assigned') : null },
+    { key: 'po', label: 'Purchase order', state: sent ? 'done' : pos.length ? 'current' : 'todo', note: pos.length ? pos.map((p) => `${p.po_number} (${p.status.replace(/_/g, ' ')})`).join(', ') : null },
+    { key: 'received', label: 'Goods received', state: allIn ? 'done' : someIn ? 'current' : 'todo', note: someIn && !allIn ? 'Partly received' : null },
+    { key: 'paid', label: 'Paid', state: allPaid ? 'done' : invoices.length ? 'current' : 'todo', note: allPaid ? null : somePaid ? 'Partly paid' : invoices.length ? 'Invoice registered' : null }
+  ];
+  const ended = ['rejected', 'cancelled'].includes(pr.status) ? pr.status : null;
+  if (ended || returned) {
+    const i = stages.findIndex((s) => s.state !== 'done');
+    if (i >= 0) { stages[i].state = 'stopped'; stages[i].note = ended ? (ended === 'rejected' ? 'Rejected' : 'Cancelled') : 'Returned for revision'; for (let j = i + 1; j < stages.length; j += 1) stages[j].state = 'todo'; }
+  }
+  return { stages, ended };
+}
+
 async function insertLines(client, requisitionId, lines) {
   let total = 0;
   for (let i = 0; i < lines.length; i++) {
@@ -144,6 +177,17 @@ router.get('/meta/officers', asyncHandler(async (req, res) => {
 }));
 
 // ---------------------------------------------------------------- detail
+// Requests per department and stage, for the overview (only what the caller may see).
+router.get('/summary', asyncHandler(async (req, res) => {
+  const params = [];
+  const vis = visibilitySql(req.user, params);
+  const { rows } = await pool.query(
+    `SELECT d.id AS department_id, d.name AS department_name, pr.status, count(*)::int AS n, COALESCE(sum(pr.estimated_total), 0) AS total
+     FROM purchase_requisitions pr JOIN departments d ON d.id = pr.department_id
+     WHERE ${vis} GROUP BY d.id, d.name, pr.status ORDER BY d.name, pr.status`, params);
+  res.json({ data: rows, error: null });
+}));
+
 router.get('/:id', asyncHandler(async (req, res) => {
   const client = await pool.connect();
   try {
@@ -157,7 +201,7 @@ router.get('/:id', asyncHandler(async (req, res) => {
       `SELECT a.id, a.file_name, a.mime_type, a.file_size, a.uploaded_at, u.full_name AS uploaded_by_name
        FROM attachments a JOIN users u ON u.id = a.uploaded_by WHERE a.entity_type = 'requisition' AND a.entity_id = $1 ORDER BY a.id`, [pr.id])).rows;
     const assigned = pr.assigned_to ? (await client.query('SELECT full_name FROM users WHERE id = $1', [pr.assigned_to])).rows[0] : null;
-    res.json({ data: { ...pr, assigned_name: assigned && assigned.full_name, lines, approvals, attachments, actions: await actionsFor(client, req.user, pr) }, error: null });
+    res.json({ data: { ...pr, assigned_name: assigned && assigned.full_name, lines, approvals, attachments, progress: await progressFor(client, pr, approvals), actions: await actionsFor(client, req.user, pr) }, error: null });
   } finally { client.release(); }
 }));
 
