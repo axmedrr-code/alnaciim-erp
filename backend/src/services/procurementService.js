@@ -68,6 +68,8 @@ async function isDepartmentHead(client, userId, departmentId) {
 // Requisitions this role may see. Staff see only their own; the head sees their department; Operation Manager and
 // Admin see everything; Procurement/Finance see requests that have passed approval (plus anything they raised).
 const POST_APPROVAL = ['approved', 'sourcing', 'po_issued', 'fulfilled', 'closed'];
+const READ_ALL_ROLES = ['Finance Officer', 'Route Supervisor', 'Supervisor', 'Data Entry Operator'];
+
 function visibilitySql(user, params, alias = 'pr') {
   if (user.role === 'Admin' || user.role === 'Operation Manager') return 'TRUE';
   params.push(user.id);
@@ -79,8 +81,10 @@ function visibilitySql(user, params, alias = 'pr') {
   if (user.role === 'Procurement Officer') {
     return `(${own} OR ${alias}.assigned_to = ${me} OR ${alias}.status IN (${POST_APPROVAL.map((s) => `'${s}'`).join(',')}))`;
   }
-  if (user.role === 'Finance Officer') {
-    return `(${own} OR ${alias}.status IN (${POST_APPROVAL.map((s) => `'${s}'`).join(',')}))`;
+  // Read-only view of every department's requests, at every stage (not other people's drafts): the Finance Officer and the logistics
+  // roles follow how each request is going. Seeing a request never allows acting on it: every action checks the role itself.
+  if (READ_ALL_ROLES.includes(user.role)) {
+    return `(${own} OR ${alias}.status <> 'draft')`;
   }
   if (user.role === 'Storekeeper' || user.role === 'Inventory Manager') {
     return `(${own} OR ${alias}.status IN ('po_issued','fulfilled'))`;
@@ -88,4 +92,4 @@ function visibilitySql(user, params, alias = 'pr') {
   return own;
 }
 
-module.exports = { nextRef, audit, signatureFor, verifySignature, canonicalJson, recordApproval, isDepartmentHead, visibilitySql, POST_APPROVAL };
+module.exports = { nextRef, audit, signatureFor, verifySignature, canonicalJson, recordApproval, isDepartmentHead, visibilitySql, POST_APPROVAL, READ_ALL_ROLES };
