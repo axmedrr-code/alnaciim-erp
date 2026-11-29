@@ -90,3 +90,54 @@ describe('test-data rules', () => {
     expect(isTestWarehouse({ code: 'UAT-TRK-1', name: 'Truck UAT-TRK-1 (cartons)' })).toBe(false);
   });
 });
+
+describe('View / Confirm dialog', () => {
+  const ISSUES = [
+    { id: 61, issue_number: 'MIN-2026-00061', pr_number: 'PR-2026-00444', department_name: 'Production', warehouse_name: 'Raw Material Store', issued_by_name: 'Store Keeper', issued_at: '2026-11-29T10:00:00Z', status: 'issued' },
+    { id: 59, issue_number: 'MIN-2026-00059', pr_number: 'PR-2026-00368', department_name: 'Production', warehouse_name: 'UATWF Raw Store', issued_by_name: 'E2E uatwf store_rm', issued_at: '2026-11-26T10:00:00Z', status: 'confirmed' }
+  ];
+  const DETAIL = { ...ISSUES[0], title: 'Preforms', items: [{ id: 1, item_name: 'PET Preform 12g', product_name: 'PET Preform 12g', quantity: 900, unit: 'pcs', unit_cost: 0.05 }] };
+
+  function setup(detail) {
+    client.get.mockImplementation((url) => {
+      if (url === '/procurement/issues') return Promise.resolve({ data: { data: ISSUES } });
+      if (url === '/procurement/issues/61') return Promise.resolve({ data: { data: detail } });
+      return Promise.resolve({ data: { data: [] } });
+    });
+    localStorage.setItem('user', JSON.stringify({ id: 3, fullName: 'Head', role: 'Department Head' }));
+    return render(<AuthProvider><MaterialIssuesTab /></AuthProvider>);
+  }
+
+  it('opens as a dialog over the page; history hides automated-test issues', async () => {
+    setup({ ...DETAIL, can_confirm: true });
+    fireEvent.click(await screen.findByRole('button', { name: 'View / Confirm' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Material issue MIN-2026-00061' });
+    expect(dialog.closest('.modal-backdrop')).not.toBeNull();
+    expect(within(dialog).getAllByText('PET Preform 12g', { selector: 'td' }).length).toBeGreaterThan(0);
+    expect(within(dialog).getByText('900')).toBeInTheDocument();
+    expect(screen.queryByText('MIN-2026-00059')).toBeNull();
+  });
+
+  it('disputes with a written reason in the dialog, never a browser prompt', async () => {
+    const prompt = vi.spyOn(window, 'prompt');
+    client.post.mockResolvedValue({ data: { data: {} } });
+    setup({ ...DETAIL, can_confirm: true });
+    fireEvent.click(await screen.findByRole('button', { name: 'View / Confirm' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Dispute & Return…' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Dispute & return to stock' }));
+    expect(await screen.findByText(/Write what is wrong/)).toBeInTheDocument();
+    expect(client.post).not.toHaveBeenCalled();
+    fireEvent.change(within(dialog).getByLabelText(/What is wrong/), { target: { value: 'received 900, not 1,000' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Dispute & return to stock' }));
+    await waitFor(() => expect(client.post).toHaveBeenCalledWith('/procurement/issues/61/confirm', { decision: 'dispute', comments: 'received 900, not 1,000' }));
+    expect(prompt).not.toHaveBeenCalled();
+  });
+
+  it('explains who must confirm when the viewer cannot', async () => {
+    setup({ ...DETAIL, can_confirm: false });
+    fireEvent.click(await screen.findByRole('button', { name: 'View / Confirm' }));
+    expect(await screen.findByText(/Waiting for confirmation by the requester or the head of Production/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Confirm Receipt' })).toBeNull();
+  });
+});
