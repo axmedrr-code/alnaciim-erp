@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { CompleteBatchPanel, OutputDecisionPanel } from '../pages/production/BatchPanels';
 import { batchState } from '../pages/production/BatchesTab';
 import client from '../api/client';
@@ -73,6 +73,64 @@ describe('Complete batch panel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Complete batch' }));
     expect(await screen.findByText('Production output must use an active finished-good product and active finished-goods warehouse')).toBeInTheDocument();
   });
+});
+
+describe('Per-material loss in the Complete panel', () => {
+  async function fillBasics() {
+    await screen.findByLabelText('Lost Preform');
+    fireEvent.change(screen.getByLabelText(/Actual quantity produced/), { target: { value: '100' } });
+    fireEvent.change(screen.getByLabelText('Materials taken from'), { target: { value: '1' } });
+    fireEvent.click(screen.getByLabelText('Passed'));
+  }
+
+  it('adds each material\'s own loss on top of the BOM need and sends it per material', async () => {
+    const onDone = vi.fn();
+    render(<CompleteBatchPanel batch={BATCH} warehouses={WAREHOUSES} onClose={() => {}} onDone={onDone} />);
+    await fillBasics();
+    expect(screen.getByLabelText('Stage for Preform')).toBeDisabled(); // nothing lost yet
+    fireEvent.change(screen.getByLabelText('Lost Preform'), { target: { value: '20' } });
+    fireEvent.change(screen.getByLabelText('Stage for Preform'), { target: { value: 'blow' } });
+    fireEvent.change(screen.getByLabelText('Lost Cap'), { target: { value: '50' } });
+    fireEvent.change(screen.getByLabelText('Reason for Cap'), { target: { value: ' dropped at capper ' } });
+    const rows = within(screen.getByRole('table', { name: 'Materials to deduct' })).getAllByRole('row');
+    expect(rows[1]).toHaveTextContent('120 pcs'); // 100 needed + 20 lost
+    expect(rows[1]).toHaveTextContent('16.67% lost');
+    expect(rows[2]).toHaveTextContent('150 pcs');
+    client.put.mockResolvedValue({ data: { data: {} } });
+    fireEvent.click(screen.getByRole('button', { name: 'Complete batch' }));
+    await waitFor(() => expect(onDone).toHaveBeenCalled());
+    expect(client.put.mock.calls[0][1].material_wastage).toEqual([
+      { product_id: 5, wasted_qty: 20, stage: 'blow', reason: undefined },
+      { product_id: 6, wasted_qty: 50, stage: undefined, reason: 'dropped at capper' }
+    ]);
+  });
+
+  it('asks where or why a material was lost before calling the server', async () => {
+    render(<CompleteBatchPanel batch={BATCH} warehouses={WAREHOUSES} onClose={() => {}} onDone={() => {}} />);
+    await fillBasics();
+    fireEvent.change(screen.getByLabelText('Lost Cap'), { target: { value: '5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Complete batch' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Say where or why Cap was lost');
+    expect(client.put).not.toHaveBeenCalled();
+  });
+
+  it('sends no material_wastage when nothing was lost', async () => {
+    render(<CompleteBatchPanel batch={BATCH} warehouses={WAREHOUSES} onClose={() => {}} onDone={() => {}} />);
+    await fillBasics();
+    client.put.mockResolvedValue({ data: { data: {} } });
+    fireEvent.click(screen.getByRole('button', { name: 'Complete batch' }));
+    await waitFor(() => expect(client.put).toHaveBeenCalled());
+    expect(client.put.mock.calls[0][1]).not.toHaveProperty('material_wastage');
+  });
+});
+
+it('the review panel shows needed, lost (stage and reason) and total per material', async () => {
+  client.get.mockImplementation((url) => url === '/production/batches/7/materials'
+    ? Promise.resolve({ data: { data: [{ product_id: 5, product_name: 'Preform', unit: 'pcs', quantity_used: 120, standard_qty: 100, wasted_qty: 20, wastage_stage: 'blow', wastage_reason: 'burst', warehouse_name: 'Raw Store' }] } })
+    : Promise.resolve({ data: { data: [] } }));
+  render(<OutputDecisionPanel batch={{ ...BATCH, status: 'completed', actual_qty: 100, completed_by: 4 }} me={{ id: 8, role: 'Production Manager' }} onClose={() => {}} onDone={() => {}} />);
+  const table = await screen.findByRole('table', { name: 'Materials used' });
+  await waitFor(() => expect(table).toHaveTextContent('Preform100 pcs20 pcsBlow (preform) — burst120 pcsRaw Store'));
 });
 
 describe('Output decision panel', () => {
