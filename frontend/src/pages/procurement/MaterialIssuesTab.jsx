@@ -73,16 +73,16 @@ export default function MaterialIssuesTab() {
     catch (e) { setError(e.response?.data?.error || e.message); }
   }
 
+  const [disputeText, setDisputeText] = useState(null); // null = not disputing; string = dispute reason being typed
+
   async function confirmIssue(decision) {
-    let comments = '';
-    if (decision === 'dispute') {
-      comments = window.prompt('Explain the quantity or condition discrepancy:') || '';
-      if (!comments.trim()) return;
-    }
+    const comments = decision === 'dispute' ? (disputeText || '').trim() : '';
+    if (decision === 'dispute' && comments.length < 3) { setError('Write what is wrong (quantity or condition) before disputing.'); return; }
     setError(''); setBusy(true);
     try {
       await client.post('/procurement/issues/' + detail.id + '/confirm', { decision, comments: comments || null });
       setDetail((await client.get('/procurement/issues/' + detail.id)).data.data);
+      setDisputeText(null);
       setVersion((v) => v + 1);
     } catch (e) { setError(e.response?.data?.error || e.message); }
     finally { setBusy(false); }
@@ -100,7 +100,7 @@ export default function MaterialIssuesTab() {
     { key: 'issued_by_name', header: 'Issued By' },
     { key: 'issued_at', header: 'Date', render: (r) => new Date(r.issued_at).toLocaleDateString() },
     { key: 'status', header: 'Status' },
-    { key: 'open', header: '', render: (r) => <button className="btn secondary" onClick={() => openIssue(r)}>View / Confirm</button> }
+    { key: 'open', header: '', sortable: false, render: (r) => <button className="btn secondary small" style={{ whiteSpace: 'nowrap' }} onClick={() => openIssue(r)}>{r.status === 'issued' ? 'View / Confirm' : 'View'}</button> }
   ];
 
   return <div>
@@ -143,21 +143,31 @@ export default function MaterialIssuesTab() {
 
     <section className="card">
       <h3>Material Issue History & Confirmations</h3>
-      <Table columns={issueColumns} rows={issues || []} searchable searchPlaceholder="Search issue, requisition, department…" sortable pageSize={12} emptyText="No material issues found." />
+      <Table columns={issueColumns} rows={(issues || []).filter((m) => !(hideTest && /^E2E /.test(m.issued_by_name || '')))} searchable searchPlaceholder="Search issue, requisition, department…" sortable pageSize={12} emptyText="No material issues found." />
     </section>
 
-    {detail && <div className="modal-backdrop" onClick={() => setDetail(null)}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <div className="page-header"><h2>{detail.issue_number} · {detail.department_name}</h2><button className="btn secondary" onClick={() => setDetail(null)}>Close</button></div>
-        <p>{detail.pr_number} · {detail.title} · {detail.warehouse_name} · {detail.status}</p>
+    {detail && <div className="modal-backdrop" onClick={() => { setDetail(null); setDisputeText(null); }}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label={`Material issue ${detail.issue_number}`} onClick={(e) => e.stopPropagation()}>
+        <div className="page-header"><h2>{detail.issue_number} · {detail.department_name}</h2><button className="btn secondary" onClick={() => { setDetail(null); setDisputeText(null); }}>Close</button></div>
+        <p>{detail.pr_number} · {detail.title} · {detail.warehouse_name} · <strong>{detail.status}</strong></p>
+        <p className="muted" style={{ marginTop: -6 }}>Issued by {detail.issued_by_name}{detail.issued_at ? ` on ${new Date(detail.issued_at).toLocaleString()}` : ''}</p>
         <Table columns={[
           { key: 'item_name', header: 'Item' }, { key: 'product_name', header: 'Stock Product' },
           { key: 'quantity', header: 'Issued Qty' }, { key: 'unit', header: 'Unit' }, { key: 'unit_cost', header: 'Unit Cost' }
         ]} rows={detail.items || []} />
-        {detail.can_confirm && <div className="toolbar" style={{ marginTop: 12 }}>
+        {detail.can_confirm && disputeText === null && <div className="toolbar" style={{ marginTop: 12 }}>
           <button className="btn" disabled={busy} onClick={() => confirmIssue('confirm')}>Confirm Receipt</button>
-          <button className="btn danger" disabled={busy} onClick={() => confirmIssue('dispute')}>Dispute & Return</button>
+          <button className="btn danger" disabled={busy} onClick={() => setDisputeText('')}>Dispute & Return…</button>
         </div>}
+        {detail.can_confirm && disputeText !== null && <div style={{ marginTop: 12 }}>
+          <div className="form-field"><label htmlFor="issue-dispute">What is wrong? (quantity or condition)</label>
+            <textarea id="issue-dispute" rows="3" value={disputeText} onChange={(e) => setDisputeText(e.target.value)} placeholder="e.g. received 900 preforms, not 1,000; 2 cartons crushed" /></div>
+          <div className="toolbar">
+            <button className="btn danger" disabled={busy} onClick={() => confirmIssue('dispute')}>Dispute & return to stock</button>
+            <button className="btn secondary" disabled={busy} onClick={() => setDisputeText(null)}>Back</button>
+          </div>
+        </div>}
+        {!detail.can_confirm && detail.status === 'issued' && <p className="muted" style={{ marginTop: 12 }}>Waiting for confirmation by the requester or the head of {detail.department_name}. The storekeeper who issued it cannot confirm it.</p>}
         {detail.confirm_notes && <p><strong>Confirmation note:</strong> {detail.confirm_notes}</p>}
       </div>
     </div>}
