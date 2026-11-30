@@ -77,6 +77,31 @@ describe('Truck Sales page (Driver and Sales Rep)', () => {
     expect(screen.getByText(/HNO-C-9/)).toBeInTheDocument();
   });
 
+  it('a line that was added by mistake can be removed, and the last line cannot', async () => {
+    await open();
+    await pickCustomer();
+    expect(screen.queryByRole('button', { name: /Remove line/ })).toBeNull(); // one line: nothing to remove
+    fillCartons('5');
+    fireEvent.click(screen.getByRole('button', { name: '+ Add product' }));
+    expect(screen.getAllByLabelText('Cartons')).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Remove line 2' }));
+    expect(screen.getAllByLabelText('Cartons')).toHaveLength(1);
+    expect(screen.getByLabelText('Total')).toHaveTextContent('$100.00'); // the first line is untouched
+    fireEvent.click(screen.getByRole('button', { name: 'Save cash sale' }));
+    await waitFor(() => expect(client.post).toHaveBeenCalledWith('/retail/sales', expect.objectContaining({ items: [{ product_id: 5, quantity: 5 }] })));
+  });
+
+  it('removing the first of two lines keeps the second', async () => {
+    await open();
+    await pickCustomer();
+    fillCartons('5');
+    fireEvent.click(screen.getByRole('button', { name: '+ Add product' }));
+    fireEvent.change(screen.getAllByLabelText('Cartons')[1], { target: { value: '2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Remove line 1' }));
+    expect(screen.getAllByLabelText('Cartons')).toHaveLength(1);
+    expect(screen.getByLabelText('Cartons')).toHaveValue(2);
+  });
+
   it('refuses to save a sale without a customer', async () => {
     await open();
     fillCartons('1');
