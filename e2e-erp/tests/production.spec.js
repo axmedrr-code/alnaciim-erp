@@ -95,3 +95,22 @@ test('a different Production Manager reviews the output, gives a reason and appr
   expect(b.qc_status).toBe('passed');
   await logout(page);
 });
+
+test('making a bill of materials shows what is in stock and names the material that is short', async ({ page }) => {
+  await loginOk(page, 'pm1');
+  await page.goto('/production');
+  await group(page, 'Bill of Materials').click();
+  await page.getByRole('button', { name: /New Bill of Materials/ }).click();
+  const form = page.locator('form.form-modern');
+  const material = form.locator('select').nth(1);
+  const option = material.locator('option', { hasText: 'E2E PET Preform' }); // "E2E PET Preform — in stock: N pcs"
+  await expect(option).toHaveCount(1);
+  await expect(option).toHaveText(/E2E PET Preform — in stock: [\d,.]+/);
+  await material.selectOption(await option.getAttribute('value'));
+  await form.getByPlaceholder('Qty per unit').fill('1');
+  await expect(form.getByLabel('Stock of this material')).toContainText(/enough for [\d,]+ unit/);
+  await form.getByPlaceholder('Qty per unit').fill('999999999'); // far more than any store holds for one unit
+  await expect(form.getByLabel('Stock check')).toContainText('Not enough stock to make even one unit');
+  await expect(form.getByLabel('Stock check')).toContainText('E2E PET Preform');
+  await expect(form.getByRole('button', { name: /Save BOM/ })).toBeEnabled(); // a short stock does not stop the recipe from being saved
+});
