@@ -30,6 +30,17 @@ const { start } = require('./harness');
   r = await load('store', T[1], { quantity_loaded: -5 }); rep('Negative loading -> 400', r.s === 400);
   r = await api('store', 'POST', '/sales/truck-loads', { truck_id: T[1], product_id: BULK, warehouse_id: otherWh, quantity_loaded: 100 }); rep('Loading from any warehouse other than the Finished Water Warehouse -> 400', r.s === 400);
   r = await api('store', 'POST', '/sales/truck-loads', { truck_id: T[1], product_id: OTHER, warehouse_id: WHRO, quantity_loaded: 100 }); rep('Loading a product that is not Bulk Water -> 400', r.s === 400);
+  // only an active truck can be loaded
+  for (const st of ['inactive', 'maintenance']) {
+    const TX = (await q(`insert into trucks (plate_number, truck_code, status) values ($1,$2,$3) returning id`, [`TNA${st[0]}-${stamp}`.slice(0, 20), `TNA${st[0]}${String(stamp).slice(-8)}`, st]))[0].id;
+    r = await load('store', TX, { quantity_loaded: 100 });
+    rep(`A truck that is ${st} cannot be loaded (409) and nothing moves`, r.s === 409 && new RegExp(`is ${st}`).test(r.e || '') && (await stock(BULK, WHRO)) === base, `[${r.s}] ${r.e}`);
+  }
+  const TARCH = (await q(`insert into trucks (plate_number, truck_code, status, archived_at) values ($1,$2,'active', now()) returning id`, [`TNAA-${stamp}`.slice(0, 20), `TNAA${String(stamp).slice(-8)}`]))[0].id;
+  r = await load('store', TARCH, { quantity_loaded: 100 }); rep('An archived truck cannot be loaded (404)', r.s === 404, `[${r.s}] ${r.e}`);
+  const TCART = (await q(`insert into trucks (plate_number, truck_code, status, capacity, capacity_unit) values ($1,$2,'active',200,'cartons') returning id`, [`TNAC-${stamp}`.slice(0, 20), `TNAC${String(stamp).slice(-8)}`]))[0].id;
+  r = await load('store', TCART, { quantity_loaded: 100 }); rep('A carton truck (capacity in cartons) is not loaded with liters (409), nothing moves', r.s === 409 && /carton truck/.test(r.e || '') && (await stock(BULK, WHRO)) === base, `[${r.s}] ${r.e}`);
+  r = await load('store', 99999999, { quantity_loaded: 100 }); rep('An unknown truck is refused (404)', r.s === 404, `[${r.s}] ${r.e}`);
   r = await load('store', T[1], { quantity_loaded: 99999999 }); rep('Loading more than the warehouse holds -> 400, nothing moves', r.s === 400 && (await stock(BULK, WHRO)) === base);
   r = await load('store', T[1], { quantity_loaded: 0 }); rep('Opening a session on a truck with no remaining water and no quantity -> 400', r.s === 400);
   r = await load('store', T[1], { quantity_loaded: 1000 }); const L1 = r.d || {};

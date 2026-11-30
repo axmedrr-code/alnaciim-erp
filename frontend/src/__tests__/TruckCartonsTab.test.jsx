@@ -131,3 +131,20 @@ describe('Truck cartons: the capacity of the truck in cartons', () => {
     expect(note).toHaveTextContent('more than the truck can carry');
   });
 });
+
+describe('Truck cartons: which trucks can be loaded', () => {
+  it('offers active trucks only, and not a tanker (capacity in liters)', async () => {
+    const prev = client.get.getMockImplementation();
+    client.get.mockImplementation((url) => (String(url) === '/trucks' ? send([
+      { id: 1, plate_number: 'CARTON-1', status: 'active', capacity: 200, capacity_unit: 'cartons' },
+      { id: 2, plate_number: 'NOUNIT-2', status: 'active' },
+      { id: 3, plate_number: 'TANKER-3', status: 'active', capacity: 5000, capacity_unit: 'liters' },
+      { id: 4, plate_number: 'OLD-4', status: 'inactive' }
+    ]) : prev(url)));
+    renderAs('Storekeeper', { assignedWarehouseId: 9 });
+    fireEvent.click(await screen.findByRole('button', { name: '+ Load cartons on a truck' }));
+    const truck = (await screen.findByText('Truck', { selector: 'label' })).querySelector('select');
+    const names = [...truck.querySelectorAll('option')].map((o) => o.textContent);
+    expect(names).toEqual(['Select…', 'CARTON-1', 'NOUNIT-2']);
+  });
+});

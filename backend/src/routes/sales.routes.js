@@ -662,6 +662,11 @@ router.post('/truck-loads', requireRole(...LOADING_ROLES), validate(schemas.truc
   const quantityLoaded = Number(req.body.quantity_loaded || 0);
 
   const result = await withTransaction(async (client) => {
+    // only an active truck can be loaded (an inactive, in-maintenance or archived one is not on the road)
+    const truckRow = (await client.query('SELECT plate_number, status, archived_at, capacity_unit FROM trucks WHERE id = $1', [truck_id])).rows[0];
+    if (!truckRow || truckRow.archived_at) throw new ApiError(404, 'Truck not found');
+    if (truckRow.status && truckRow.status !== 'active') throw new ApiError(409, `Truck ${truckRow.plate_number} is ${truckRow.status}: only an active truck can be loaded. Ask the Sales Manager or Route Supervisor to make it active.`);
+    if (/^carton/i.test(truckRow.capacity_unit || '')) throw new ApiError(409, `Truck ${truckRow.plate_number} is a carton truck (capacity in cartons): load it from Truck cartons, a tanker is loaded with liters`);
     await assertFinishedWaterSource(client, { productId: product_id, warehouseId: warehouse_id });
 
     const { rows: activeRows } = await client.query(
