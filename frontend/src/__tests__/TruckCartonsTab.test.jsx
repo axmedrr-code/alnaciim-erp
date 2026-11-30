@@ -86,56 +86,48 @@ describe('Truck cartons: what is left on the truck, and receiving it back', () =
   });
 });
 
-describe('Truck cartons: the water on a truck in liters', () => {
-  const WITH_LITRES = {
-    ...LOAD, truck_id: 1, litres_on_truck: 456, litres_loaded: 600, capacity_litres: 400, over_capacity: true, cartons_without_litres: 0,
-    items: [{ product_id: 5, product_name: 'Bottled Water 1.5L (12-pack)', carton_litres: 12, loaded: 50, sold: 12, on_truck: 38 }]
-  };
-  const withLoad = (load) => {
-    const prev = client.get.getMockImplementation();
-    client.get.mockImplementation((url) => (String(url) === '/truck-cartons' ? send([load]) : prev(url)));
-  };
-
-  it('shows the liters of each product and the total against the capacity of the truck, with a warning when it is over', async () => {
-    withLoad(WITH_LITRES);
-    renderAs('Storekeeper', { assignedWarehouseId: 9 });
-    const water = await screen.findByLabelText('Water on truck TRK-12');
-    expect(water).toHaveTextContent('Water on the truck: 456 L of 400 L (114%)');
-    expect(water).toHaveTextContent('over the capacity of the truck');
-    const table = screen.getByRole('table', { name: 'Cartons of truck TRK-12' });
-    expect(within(table).getByText('456 L')).toBeInTheDocument(); // 38 cartons x 12 L
-  });
-
-  it('within the capacity there is no warning', async () => {
-    withLoad({ ...WITH_LITRES, capacity_litres: 1000, over_capacity: false });
-    renderAs('Storekeeper', { assignedWarehouseId: 9 });
-    const water = await screen.findByLabelText('Water on truck TRK-12');
-    expect(water).toHaveTextContent('456 L of 1,000 L (46%)');
-    expect(water).not.toHaveTextContent('over the capacity');
-  });
-
-  it('says which products have no liters per carton', async () => {
-    withLoad({ ...WITH_LITRES, litres_on_truck: 0, capacity_litres: null, over_capacity: false, cartons_without_litres: 1, items: [{ ...WITH_LITRES.items[0], carton_litres: null }] });
-    renderAs('Storekeeper', { assignedWarehouseId: 9 });
-    expect(await screen.findByLabelText('Water on truck TRK-12')).toHaveTextContent('1 product(s) have no liters per carton');
-  });
-
-  it('while loading, shows the liters of this load and warns when it is more than the truck can carry', async () => {
-    withLoad(WITH_LITRES);
+describe('Truck cartons: the capacity of the truck in cartons', () => {
+  const FULL = { ...LOAD, truck_id: 1, cartons_on_truck: 38, capacity_cartons: 40, over_capacity: false };
+  const withLoad = (load, trucks) => {
     const prev = client.get.getMockImplementation();
     client.get.mockImplementation((url) => {
       const u = String(url);
-      if (u === '/trucks') return send([{ id: 1, plate_number: 'TRK-12', status: 'active', capacity: 400, capacity_unit: 'liters' }]);
-      if (u.startsWith('/truck-cartons/loadable')) return send([{ id: 5, name: 'Bottled Water 1.5L (12-pack)', stock: 60, carton_litres: 12 }]);
+      if (u === '/truck-cartons') return send([load]);
+      if (u === '/trucks' && trucks) return send(trucks);
       return prev(url);
     });
+  };
+
+  it('shows the cartons on the truck against its capacity', async () => {
+    withLoad(FULL);
+    renderAs('Storekeeper', { assignedWarehouseId: 9 });
+    const cap = await screen.findByLabelText('Capacity of truck TRK-12');
+    expect(cap).toHaveTextContent('38 of 40 cartons (95%)');
+    expect(cap).not.toHaveTextContent('more than the truck can carry');
+  });
+
+  it('warns in red when there are more cartons than the truck can carry', async () => {
+    withLoad({ ...FULL, cartons_on_truck: 50, over_capacity: true });
+    renderAs('Storekeeper', { assignedWarehouseId: 9 });
+    expect(await screen.findByLabelText('Capacity of truck TRK-12')).toHaveTextContent('50 of 40 cartons (125%) — more than the truck can carry');
+  });
+
+  it('shows nothing when the truck has no capacity in cartons', async () => {
+    withLoad({ ...FULL, capacity_cartons: null });
+    renderAs('Storekeeper', { assignedWarehouseId: 9 });
+    await screen.findByText('Truck TRK-12');
+    expect(screen.queryByLabelText('Capacity of truck TRK-12')).toBeNull();
+  });
+
+  it('while loading, shows the cartons of this load with what is already on the truck, and warns when over', async () => {
+    withLoad(FULL, [{ id: 1, plate_number: 'TRK-12', status: 'active', capacity: 40, capacity_unit: 'cartons' }]);
     renderAs('Storekeeper', { assignedWarehouseId: 9 });
     fireEvent.click(await screen.findByRole('button', { name: '+ Load cartons on a truck' }));
     fireEvent.change(await screen.findByLabelText(/^Truck/), { target: { value: '1' } });
     fireEvent.change(await screen.findByLabelText('Product'), { target: { value: '5' } });
     fireEvent.change(screen.getByLabelText('Cartons'), { target: { value: '5' } });
-    const note = await screen.findByLabelText('Liters of this load');
-    expect(note).toHaveTextContent('This load: 60 L + 456 L already on the truck = 516 L');
+    const note = await screen.findByLabelText('Cartons of this load');
+    expect(note).toHaveTextContent('This load: 5 + 38 already on the truck = 43 of 40 cartons');
     expect(note).toHaveTextContent('more than the truck can carry');
   });
 });

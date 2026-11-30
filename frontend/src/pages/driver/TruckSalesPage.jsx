@@ -83,7 +83,7 @@ function SellTab({ truck, stock, onSold }) {
       <section className="card" aria-label="Cartons on the truck">
         <h3 style={{ marginTop: 0 }}>On the truck</h3>
         {!stock.length ? <p className="muted">No cartons on the truck. The Storekeeper must load it first.</p> : stock.map((s) => (
-          <div key={s.product_id} style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0' }}><span>{s.name}{s.carton_litres ? <span className="muted"> ({s.carton_litres} L each)</span> : null}</span><strong>{s.quantity} · {money(s.unit_price)}</strong></div>))}
+          <div key={s.product_id} style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0' }}><span>{s.name}</span><strong>{s.quantity} · {money(s.unit_price)}</strong></div>))}
       </section>
       {done && <div className="success-box" role="status">{done}</div>}
       {error && <div className="error-box" role="alert">{error}</div>}

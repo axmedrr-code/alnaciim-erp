@@ -41,12 +41,12 @@ router.get('/:id', asyncHandler(async (req, res) => {
 }));
 
 router.post('/', requireRole('Admin', 'Inventory Manager'), validate(schemas.productCreate), asyncHandler(async (req, res) => {
-  const { sku, barcode, name, category_id, product_type, unit, unit_cost, unit_price, reorder_level, reorder_qty, carton_litres } = req.body;
+  const { sku, barcode, name, category_id, product_type, unit, unit_cost, unit_price, reorder_level, reorder_qty } = req.body;
   const result = await withTransaction(async (client) => {
     const { rows } = await client.query(
-      `INSERT INTO products (sku, barcode, name, category_id, product_type, unit, unit_cost, unit_price, reorder_level, reorder_qty, carton_litres)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
-      [sku, barcode || null, name, category_id, product_type, unit, unit_cost || 0, unit_price || 0, reorder_level || 0, reorder_qty || 0, carton_litres ?? null]
+      `INSERT INTO products (sku, barcode, name, category_id, product_type, unit, unit_cost, unit_price, reorder_level, reorder_qty)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
+      [sku, barcode || null, name, category_id, product_type, unit, unit_cost || 0, unit_price || 0, reorder_level || 0, reorder_qty || 0]
     );
     await logAudit(client, { userId: req.user.id, action: 'CREATE', entityType: 'product', entityId: rows[0].id, newValue: rows[0] });
     return rows[0];
@@ -55,7 +55,7 @@ router.post('/', requireRole('Admin', 'Inventory Manager'), validate(schemas.pro
 }));
 
 router.put('/:id', requireRole('Admin', 'Inventory Manager'), validate(schemas.productUpdate), asyncHandler(async (req, res) => {
-  const fields = ['sku', 'barcode', 'name', 'category_id', 'product_type', 'unit', 'unit_cost', 'unit_price', 'reorder_level', 'reorder_qty', 'carton_litres', 'is_active'];
+  const fields = ['sku', 'barcode', 'name', 'category_id', 'product_type', 'unit', 'unit_cost', 'unit_price', 'reorder_level', 'reorder_qty', 'is_active'];
   const updates = [];
   const params = [];
   for (const f of fields) {

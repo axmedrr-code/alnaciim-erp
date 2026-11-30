@@ -48,7 +48,7 @@ async function cargoWarehouseFor(client, truck) {
 async function describeLoads(client, loads) {
   if (!loads.length) return [];
   const items = (await client.query(
-    `SELECT i.*, p.sku, p.name AS product_name, p.unit, p.carton_litres::float AS carton_litres FROM truck_carton_load_items i JOIN products p ON p.id = i.product_id
+    `SELECT i.*, p.sku, p.name AS product_name, p.unit FROM truck_carton_load_items i JOIN products p ON p.id = i.product_id
      WHERE i.load_id = ANY($1::int[]) ORDER BY p.name`, [loads.map((l) => l.id)])).rows;
   // what is on each truck and what was sold from it since it was loaded: two queries for all the loads (never one per product)
   const open = loads.filter((l) => l.status !== 'returned' && l.cargo_warehouse_id);
@@ -72,19 +72,17 @@ async function describeLoads(client, loads) {
     const lines = [];
     for (const i of mine) {
       if (l.status === 'returned') {
-        lines.push({ product_id: i.product_id, sku: i.sku, product_name: i.product_name, unit: i.unit, carton_litres: i.carton_litres, loaded: num(i.quantity_loaded), sold: num(i.quantity_sold), on_truck: num(i.quantity_short), returned: num(i.quantity_returned), short: num(i.quantity_short) });
+        lines.push({ product_id: i.product_id, sku: i.sku, product_name: i.product_name, unit: i.unit, loaded: num(i.quantity_loaded), sold: num(i.quantity_sold), on_truck: num(i.quantity_short), returned: num(i.quantity_returned), short: num(i.quantity_short) });
         continue;
       }
       const stock = stockMap.get(`${l.cargo_warehouse_id}:${i.product_id}`);
       const sold = { q: soldMap.get(`${l.id}:${i.product_id}`) || 0 };
-      lines.push({ product_id: i.product_id, sku: i.sku, product_name: i.product_name, unit: i.unit, carton_litres: i.carton_litres, loaded: num(i.quantity_loaded), sold: num(sold.q), on_truck: num(stock) });
+      lines.push({ product_id: i.product_id, sku: i.sku, product_name: i.product_name, unit: i.unit, loaded: num(i.quantity_loaded), sold: num(sold.q), on_truck: num(stock) });
     }
-    // the water on the truck, in liters, against what the truck can carry (only when the capacity is given in liters)
-    const litres = (key) => lines.reduce((n, i) => n + (i.carton_litres ? Number(i[key] || 0) * i.carton_litres : 0), 0);
-    const cap = l.capacity_unit && !/^lit/i.test(l.capacity_unit) ? null : (l.capacity ? Number(l.capacity) : null);
-    const onTruckLitres = Math.round(litres('on_truck') * 1000) / 1000;
-    const loadedLitres = Math.round(litres('loaded') * 1000) / 1000;
-    out.push({ ...l, items: lines, litres_loaded: loadedLitres, litres_on_truck: onTruckLitres, capacity_litres: cap, over_capacity: cap != null && onTruckLitres > cap, cartons_without_litres: lines.filter((i) => !i.carton_litres).length });
+    // the cartons on the truck against what the truck can carry (only when its capacity is given in cartons)
+    const cartonsOnTruck = lines.reduce((n, i) => n + Number(i.on_truck || 0), 0);
+    const cap = l.capacity && /^carton/i.test(l.capacity_unit || '') ? Number(l.capacity) : null;
+    out.push({ ...l, items: lines, cartons_on_truck: cartonsOnTruck, capacity_cartons: cap, over_capacity: cap != null && cartonsOnTruck > cap });
   }
   return out;
 }
@@ -132,7 +130,7 @@ router.get('/loadable', requireRole(...LOAD_ROLES), asyncHandler(async (req, res
   if (!Number.isInteger(warehouseId) || warehouseId <= 0) throw new ApiError(400, 'source_warehouse_id is required');
   ownStore(req, warehouseId);
   const { rows } = await pool.query(
-    `SELECT p.id, p.sku, p.name, p.unit, p.carton_litres::float AS carton_litres, sl.quantity::float AS stock FROM stock_levels sl
+    `SELECT p.id, p.sku, p.name, p.unit, sl.quantity::float AS stock FROM stock_levels sl
      JOIN products p ON p.id = sl.product_id AND p.is_active JOIN categories c ON c.id = p.category_id AND c.name = $2
      WHERE sl.warehouse_id = $1 AND sl.quantity > 0 ORDER BY p.name`, [warehouseId, CARTON_CATEGORY]);
   res.json({ data: rows, error: null });
