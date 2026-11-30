@@ -12,7 +12,15 @@ const router = Router();
 
 const LOAD_ROLES = ['Admin', 'Storekeeper'];
 const VIEW_ROLES = ['Admin', 'Storekeeper', 'Data Entry Operator', 'Route Supervisor', 'Supervisor', 'Operation Manager', 'Sales Manager', 'Inventory Manager'];
-const CARTON_CATEGORY = 'Bottled Water';
+// What is loaded on a truck: bottled water (cartons) or ice. Each kind has its own open load per truck and its own screen; both are kept in the
+// stock place of the truck, which holds the stock of every product by itself.
+const KIND_CATEGORY = { bottled_water: 'Bottled Water', ice: 'Ice Products' };
+const KIND_LABEL = { bottled_water: 'Cartons', ice: 'Ice' };
+function kindOf(v) {
+  const k = v === undefined || v === null || v === '' ? 'bottled_water' : String(v);
+  if (!KIND_CATEGORY[k]) throw new ApiError(400, 'kind must be bottled_water or ice');
+  return k;
+}
 const num = (v) => Number(v || 0);
 
 // A Storekeeper works with the loads of their own store only (like every other Storekeeper screen).
@@ -94,7 +102,8 @@ const LOAD_SELECT = `SELECT l.*, t.plate_number, t.truck_code, t.cargo_warehouse
 // ------------------------------------------------------------------ list: what is on the trucks
 router.get('/', requireRole(...VIEW_ROLES), asyncHandler(async (req, res) => {
   const status = req.query.status === 'returned' ? 'returned' : req.query.status === 'all' ? 'all' : 'loaded';
-  const where = []; const params = [];
+  const kind = kindOf(req.query.kind);
+  const where = ['l.kind = $1']; const params = [kind];
   if (status !== 'all') { params.push(status); where.push(`l.status = $${params.length}`); }
   if (status === 'returned') where.push(`l.returned_at >= now() - interval '14 days'`);
   if (req.user.role === 'Storekeeper') {
@@ -108,18 +117,19 @@ router.get('/', requireRole(...VIEW_ROLES), asyncHandler(async (req, res) => {
 
 // Cartons that were not found on return and are still counted on a truck (an open question for Logistics)
 router.get('/unresolved', requireRole(...VIEW_ROLES), asyncHandler(async (req, res) => {
-  const params = [];
+  const kind = kindOf(req.query.kind);
+  const params = [KIND_CATEGORY[kind], kind];
   let scope = '';
   if (req.user.role === 'Storekeeper') {
     if (!req.user.assignedWarehouseId) return res.json({ data: [], error: null });
     params.push(req.user.assignedWarehouseId);
-    scope = `AND EXISTS (SELECT 1 FROM truck_carton_loads l WHERE l.truck_id = t.id AND l.source_warehouse_id = $1)`;
+    scope = `AND EXISTS (SELECT 1 FROM truck_carton_loads l WHERE l.truck_id = t.id AND l.kind = $2 AND l.source_warehouse_id = $3)`;
   }
   const { rows } = await pool.query(
     `SELECT t.id AS truck_id, t.plate_number, p.id AS product_id, p.name AS product_name, sl.quantity::float AS quantity
      FROM trucks t JOIN stock_levels sl ON sl.warehouse_id = t.cargo_warehouse_id AND sl.quantity > 0
-     JOIN products p ON p.id = sl.product_id
-     WHERE NOT EXISTS (SELECT 1 FROM truck_carton_loads o WHERE o.truck_id = t.id AND o.status = 'loaded') ${scope}
+     JOIN products p ON p.id = sl.product_id JOIN categories pc ON pc.id = p.category_id AND pc.name = $1
+     WHERE NOT EXISTS (SELECT 1 FROM truck_carton_loads o WHERE o.truck_id = t.id AND o.kind = $2 AND o.status = 'loaded') ${scope}
      ORDER BY t.plate_number, p.name`, params);
   res.json({ data: rows, error: null });
 }));
@@ -132,13 +142,14 @@ router.get('/loadable', requireRole(...LOAD_ROLES), asyncHandler(async (req, res
   const { rows } = await pool.query(
     `SELECT p.id, p.sku, p.name, p.unit, sl.quantity::float AS stock FROM stock_levels sl
      JOIN products p ON p.id = sl.product_id AND p.is_active JOIN categories c ON c.id = p.category_id AND c.name = $2
-     WHERE sl.warehouse_id = $1 AND sl.quantity > 0 ORDER BY p.name`, [warehouseId, CARTON_CATEGORY]);
+     WHERE sl.warehouse_id = $1 AND sl.quantity > 0 ORDER BY p.name`, [warehouseId, KIND_CATEGORY[kindOf(req.query.kind)]]);
   res.json({ data: rows, error: null });
 }));
 
 // ------------------------------------------------------------------ load a truck
 router.post('/', requireRole(...LOAD_ROLES), asyncHandler(async (req, res) => {
   const { truck_id, source_warehouse_id, items, notes } = req.body || {};
+  const kind = kindOf(req.body && req.body.kind);
   const truckId = Number(truck_id); const sourceId = Number(source_warehouse_id);
   if (!Number.isInteger(truckId) || truckId <= 0) throw new ApiError(400, 'truck_id is required');
   if (!Number.isInteger(sourceId) || sourceId <= 0) throw new ApiError(400, 'source_warehouse_id is required');
@@ -160,18 +171,18 @@ router.post('/', requireRole(...LOAD_ROLES), asyncHandler(async (req, res) => {
     if (!source || !source.is_active) throw new ApiError(404, 'Source warehouse not found');
     const okProducts = (await client.query(
       `SELECT p.id FROM products p JOIN categories c ON c.id = p.category_id WHERE p.id = ANY($1::int[]) AND c.name = $2 AND p.is_active`,
-      [[...lines.keys()], CARTON_CATEGORY])).rows;
-    if (okProducts.length !== lines.size) throw new ApiError(400, `Only ${CARTON_CATEGORY} products (cartons) can be loaded on a truck here`);
+      [[...lines.keys()], KIND_CATEGORY[kind]])).rows;
+    if (okProducts.length !== lines.size) throw new ApiError(400, `Only ${KIND_CATEGORY[kind]} products (${kind === 'ice' ? 'ice' : 'cartons'}) can be loaded here`);
 
-    const open = (await client.query(`SELECT * FROM truck_carton_loads WHERE truck_id = $1 AND status = 'loaded' FOR UPDATE`, [truckId])).rows[0];
+    const open = (await client.query(`SELECT * FROM truck_carton_loads WHERE truck_id = $1 AND kind = $2 AND status = 'loaded' FOR UPDATE`, [truckId, kind])).rows[0];
     if (open && open.source_warehouse_id !== sourceId) throw new ApiError(409, 'This truck is already loaded from another store: receive it back first');
     const cargoId = await cargoWarehouseFor(client, truck);
     let id;
     if (open) id = open.id;
     else {
       id = (await client.query(
-        `INSERT INTO truck_carton_loads (truck_id, source_warehouse_id, loaded_by, notes) VALUES ($1, $2, $3, $4) RETURNING id`,
-        [truckId, sourceId, req.user.id, notes ? String(notes).slice(0, 500) : null])).rows[0].id;
+        `INSERT INTO truck_carton_loads (truck_id, source_warehouse_id, loaded_by, notes, kind) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+        [truckId, sourceId, req.user.id, notes ? String(notes).slice(0, 500) : null, kind])).rows[0].id;
     }
     for (const [productId, quantity] of lines) {
       const out = await postStockMovement(client, {
@@ -246,7 +257,7 @@ router.post('/:id/return', requireRole(...LOAD_ROLES), asyncHandler(async (req, 
     for (const s of shortages) {
       await client.query(
         `INSERT INTO exceptions (type, truck_id, description, quantity, raised_by) VALUES ('shortage', $1, $2, $3, $4)`,
-        [load.truck_id, `Cartons missing when truck ${load.plate_number} came back (load #${load.id}): ${s.product}, ${s.short} cartons`, s.short, req.user.id]);
+        [load.truck_id, `${load.kind === 'ice' ? 'Ice missing' : 'Cartons missing'} when truck ${load.plate_number} came back (load #${load.id}): ${s.product}, ${s.short} ${load.kind === 'ice' ? 'units' : 'cartons'}`, s.short, req.user.id]);
     }
     await client.query(`UPDATE truck_carton_loads SET status = 'returned', returned_by = $1, returned_at = now(), notes = COALESCE($2, notes) WHERE id = $3`,
       [req.user.id, notes ? String(notes).slice(0, 500) : null, load.id]);

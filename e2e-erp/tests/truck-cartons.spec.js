@@ -108,3 +108,59 @@ test('Logistics sees the shortage on the truck', async ({ page }) => {
   expect(Number(e.quantity)).toBe(LOADED - SOLD - COUNTED);
   expect(e.status).toBe('open');
 });
+
+test('ice: the Storekeeper loads it on the truck from the Ice tab, and receives back what is left, on its own', async ({ page, request }) => {
+  const { FG } = fixtures();
+  const sku = `E2E-ICE-${String(Date.now()).slice(-8)}`;
+  const { email, password } = require('../lib/helpers');
+  try {
+    // an ice product with 50 in the store (stock put in through the real API, as the Admin)
+    const cat = (await query(`select id from categories where name = 'Ice Products'`))[0].id;
+    const ice = (await query(`insert into products (sku, name, category_id, product_type, unit, unit_price) values ($1, $2, $3, 'finished_good', 'pcs', 2) returning id`, [sku, `E2E Ice Block ${sku}`, cat]))[0].id;
+    const login = await request.post('/api/v1/auth/login', { data: { email: email('admin'), password: password('admin') } });
+    expect(login.ok()).toBeTruthy();
+    const token = (await login.json()).data.token;
+    const stockIn = await request.post('/api/v1/inventory/movements', { headers: { Authorization: `Bearer ${token}` }, data: { product_id: ice, warehouse_id: FG, movement_type: 'IN', quantity: 50, reference_type: 'adjustment' } });
+    expect(stockIn.status(), await stockIn.text()).toBe(201);
+    const cargo = await cargoWarehouse();
+
+    await loginOk(page, 'store2'); // the Finished Goods storekeeper
+    await page.goto('/tanker-loading');
+    await page.getByRole('tab', { name: 'Ice', exact: true }).click();
+    await page.getByRole('button', { name: '+ Load ice on a truck' }).click();
+    const form = page.locator('form.stacked-form');
+    const truck = form.locator('select').first();
+    await truck.selectOption(await truck.locator('option', { hasText: 'E2E-TRK' }).first().getAttribute('value'));
+    const product = form.getByLabel('Product');
+    const option = product.locator('option', { hasText: sku });
+    await expect(option).toHaveCount(1); // only ice is offered here
+    await expect(product.locator('option', { hasText: 'E2E Bottled Water 1.5L' })).toHaveCount(0);
+    await product.selectOption(await option.getAttribute('value'));
+    await form.getByLabel('Quantity').fill('6');
+    const done = page.waitForResponse((r) => r.url().includes('/truck-cartons') && r.request().method() === 'POST', { timeout: 40_000 });
+    await form.getByRole('button', { name: 'Load the truck' }).click();
+    expect((await done).status()).toBe(201);
+    await expect(page.locator('.success-box')).toContainText('The truck is loaded');
+    await expect(page.getByLabel('Ice left on truck E2E-TRK')).toHaveText('6');
+    expect(await stockOf(ice, FG)).toBe(44);
+    expect(await stockOf(ice, cargo)).toBe(6);
+
+    // the bottled water tab does not show the ice
+    await page.getByRole('tab', { name: /Truck cartons/ }).click();
+    await expect(page.getByLabel('Ice left on truck E2E-TRK')).toHaveCount(0);
+    await page.getByRole('tab', { name: 'Ice', exact: true }).click();
+
+    // received back: 5 counted of 6, one missing
+    await page.getByRole('button', { name: 'Receive back…' }).click();
+    await page.getByLabel(`Counted E2E Ice Block ${sku}`).fill('5');
+    await expect(page.getByText(/1 unit\(s\) of ice are missing/)).toBeVisible();
+    await page.getByRole('button', { name: /Confirm and receive/ }).click();
+    await expect(page.locator('.success-box')).toContainText('1 unit(s) of ice were not found');
+    expect(await stockOf(ice, FG)).toBe(49);
+    const [e] = await query(`select type, quantity from exceptions where description like 'Ice missing when truck E2E-TRK%' order by id desc limit 1`);
+    expect(e.type).toBe('shortage');
+    expect(Number(e.quantity)).toBe(1);
+  } finally {
+    await query(`update products set is_active = false where sku = $1`, [sku]);
+  }
+});

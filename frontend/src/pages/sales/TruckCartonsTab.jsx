@@ -20,33 +20,37 @@ function Capacity({ load }) {
 
 // Bottled water cartons on a truck. The Storekeeper loads a truck from the store, the cartons are sold from it through the Retail sale,
 // and when the truck is back the Storekeeper sees what is left on it, counts it and receives it into the store.
-export default function TruckCartonsTab() {
+// kind = 'ice': the same screen for the ice on the trucks (its own load per truck, its own list, its own return).
+export default function TruckCartonsTab({ kind = 'bottled_water' }) {
+  const ice = kind === 'ice';
+  const qs = ice ? '?kind=ice' : '';
   const { user } = useAuth();
   const canLoad = ['Admin', 'Storekeeper'].includes(user?.role);
   const [tick, setTick] = useState(0);
   const [showLoad, setShowLoad] = useState(false);
   const [receiving, setReceiving] = useState(null);
   const [message, setMessage] = useState(null);
-  const { rows: loads, error } = useApi('/truck-cartons', [tick]);
-  const { rows: unresolved } = useApi('/truck-cartons/unresolved', [tick]);
+  const { rows: loads, error } = useApi(`/truck-cartons${qs}`, [tick]);
+  const { rows: unresolved } = useApi(`/truck-cartons/unresolved${qs}`, [tick]);
   const done = (text) => { setShowLoad(false); setReceiving(null); setMessage(text); setTick((t) => t + 1); };
 
   return (
     <div>
       <p className="muted" style={{ marginBottom: 12 }}>
-        Cartons of bottled water on the trucks. Loading takes them out of the store; what is sold from a truck is taken from the truck;
-        when the truck is back, count what is left and receive it into the store.
+        {ice
+          ? 'Ice on the trucks. Loading takes it out of the store; what is sold from a truck is taken from the truck; when the truck is back, count what is left and receive it into the store.'
+          : 'Cartons of bottled water on the trucks. Loading takes them out of the store; what is sold from a truck is taken from the truck; when the truck is back, count what is left and receive it into the store.'}
       </p>
       <div className="toolbar">
-        {canLoad && <button className="btn" onClick={() => { setMessage(null); setShowLoad((s) => !s); }}>{showLoad ? 'Cancel' : '+ Load cartons on a truck'}</button>}
+        {canLoad && <button className="btn" onClick={() => { setMessage(null); setShowLoad((s) => !s); }}>{showLoad ? 'Cancel' : ice ? '+ Load ice on a truck' : '+ Load cartons on a truck'}</button>}
         <button className="btn secondary" onClick={() => setTick((t) => t + 1)}>Refresh</button>
       </div>
       {message && <div className="success-box">{message}</div>}
       {error && <div className="error-box">{String(error)}</div>}
-      {showLoad && <LoadForm loads={loads} onDone={() => done('The truck is loaded.')} />}
+      {showLoad && <LoadForm kind={kind} loads={loads} onDone={() => done('The truck is loaded.')} />}
 
       <h3 style={{ margin: '14px 0 8px' }}>On the trucks now</h3>
-      {!loads ? <p className="muted">Loading…</p> : !loads.length ? <p className="muted">No truck is carrying cartons right now.</p> : loads.map((l) => (
+      {!loads ? <p className="muted">Loading…</p> : !loads.length ? <p className="muted">No truck is carrying {ice ? 'ice' : 'cartons'} right now.</p> : loads.map((l) => (
         <div className="card" key={l.id} style={{ marginBottom: 12 }}>
           <div className="card__header" style={{ alignItems: 'flex-start' }}>
             <div>
@@ -55,37 +59,37 @@ export default function TruckCartonsTab() {
             </div>
             <div style={{ textAlign: 'right' }}>
               <div className="muted" style={{ fontSize: 12 }}>Left on the truck</div>
-              <div style={{ fontSize: 26, fontWeight: 700 }} aria-label={`Cartons left on truck ${l.plate_number}`}>{total(l.items, 'on_truck')}</div>
+              <div style={{ fontSize: 26, fontWeight: 700 }} aria-label={`${ice ? 'Ice' : 'Cartons'} left on truck ${l.plate_number}`}>{total(l.items, 'on_truck')}</div>
             </div>
           </div>
-          <table className="simple-table" style={{ width: '100%' }} aria-label={`Cartons of truck ${l.plate_number}`}>
+          <table className="simple-table" style={{ width: '100%' }} aria-label={`${ice ? 'Ice' : 'Cartons'} of truck ${l.plate_number}`}>
             <thead><tr><th>Product</th><th>Loaded</th><th>Sold</th><th>On the truck now</th></tr></thead>
             <tbody>{l.items.map((i) => (
               <tr key={i.product_id}><td>{i.product_name}</td><td>{i.loaded}</td><td>{i.sold}</td><td><strong>{i.on_truck}</strong></td></tr>))}</tbody>
           </table>
-          <Capacity load={l} />
+          {!ice && <Capacity load={l} />}
           {canLoad && <div className="toolbar" style={{ marginTop: 10 }}><button className="btn" onClick={() => { setMessage(null); setReceiving(l); }}>Receive back…</button></div>}
-          {receiving?.id === l.id && <ReceiveForm load={l} onDone={(text) => done(text)} />}
+          {receiving?.id === l.id && <ReceiveForm ice={ice} load={l} onDone={(text) => done(text)} />}
         </div>
       ))}
 
       {unresolved?.length > 0 && (
         <div className="card" style={{ borderColor: 'var(--danger, #b91c1c)' }}>
-          <h3 style={{ marginTop: 0 }}>Cartons still counted on a truck (not found on return)</h3>
+          <h3 style={{ marginTop: 0 }}>{ice ? 'Ice' : 'Cartons'} still counted on a truck (not found on return)</h3>
           <p className="muted">They were reported to Logistics as a shortage and stay on the truck until the case is settled.</p>
-          <table className="simple-table" style={{ width: '100%' }} aria-label="Cartons still counted on a truck">
-            <thead><tr><th>Truck</th><th>Product</th><th>Cartons</th></tr></thead>
+          <table className="simple-table" style={{ width: '100%' }} aria-label={`${ice ? 'Ice' : 'Cartons'} still counted on a truck`}>
+            <thead><tr><th>Truck</th><th>Product</th><th>{ice ? 'Ice' : 'Cartons'}</th></tr></thead>
             <tbody>{unresolved.map((u) => <tr key={`${u.truck_id}-${u.product_id}`}><td>{u.plate_number}</td><td>{u.product_name}</td><td><strong>{u.quantity}</strong></td></tr>)}</tbody>
           </table>
         </div>
       )}
-      <RecentReturns tick={tick} />
+      <RecentReturns tick={tick} kind={kind} />
     </div>
   );
 }
 
-function RecentReturns({ tick }) {
-  const { rows } = useApi('/truck-cartons?status=returned', [tick]);
+function RecentReturns({ tick, kind }) {
+  const { rows } = useApi(`/truck-cartons?status=returned${kind === 'ice' ? '&kind=ice' : ''}`, [tick]);
   if (!rows?.length) return null;
   return (
     <div className="card" style={{ marginTop: 12 }}>
@@ -100,14 +104,15 @@ function RecentReturns({ tick }) {
   );
 }
 
-function LoadForm({ onDone, loads }) {
+function LoadForm({ onDone, loads, kind }) {
+  const ice = kind === 'ice';
   const { user } = useAuth();
   const ownStore = user?.role === 'Storekeeper' ? String(user.assignedWarehouseId || '') : '';
   const { rows: trucks } = useApi('/trucks');
   const { rows: warehouses } = useApi(ownStore ? null : '/warehouses');
   const [storeId, setStoreId] = useState(ownStore);
   const [truckId, setTruckId] = useState('');
-  const { rows: products } = useApi(storeId ? `/truck-cartons/loadable?source_warehouse_id=${storeId}` : null, [storeId]);
+  const { rows: products } = useApi(storeId ? `/truck-cartons/loadable?source_warehouse_id=${storeId}${ice ? '&kind=ice' : ''}` : null, [storeId]);
   const [lines, setLines] = useState([{ product_id: '', quantity: '' }]);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -116,14 +121,14 @@ function LoadForm({ onDone, loads }) {
   // the cartons of this load, against the capacity of the truck (only when the capacity is given in cartons)
   const thisLoad = lines.reduce((n, l) => n + (Number(l.quantity) || 0), 0);
   const truck = (trucks || []).find((t) => String(t.id) === String(truckId));
-  const capacity = truck?.capacity && /^carton/i.test(truck.capacity_unit || '') ? Number(truck.capacity) : null;
+  const capacity = !ice && truck?.capacity && /^carton/i.test(truck.capacity_unit || '') ? Number(truck.capacity) : null;
   const already = Number((loads || []).find((l) => String(l.truck_id) === String(truckId))?.cartons_on_truck || 0);
   const over = capacity != null && thisLoad + already > capacity;
   const update = (i, patch) => setLines((prev) => prev.map((l, idx) => (idx === i ? { ...l, ...patch } : l)));
   async function submit(e) {
     e.preventDefault(); setError(null); setBusy(true);
     try {
-      await client.post('/truck-cartons', { truck_id: Number(truckId), source_warehouse_id: Number(storeId), items: lines.map((l) => ({ product_id: Number(l.product_id), quantity: Number(l.quantity) })) });
+      await client.post('/truck-cartons', { ...(ice ? { kind: 'ice' } : {}), truck_id: Number(truckId), source_warehouse_id: Number(storeId), items: lines.map((l) => ({ product_id: Number(l.product_id), quantity: Number(l.quantity) })) });
       onDone();
     } catch (err) { setError(errText(err, 'Could not load the truck')); } finally { setBusy(false); }
   }
@@ -150,7 +155,7 @@ function LoadForm({ onDone, loads }) {
             <option value="">{storeId ? 'Product…' : 'Select the store first…'}</option>
             {(products || []).map((p) => <option key={p.id} value={p.id}>{p.name} — in store: {p.stock}</option>)}
           </select>
-          <input aria-label="Cartons" required type="number" min="1" step="1" placeholder="Cartons" value={l.quantity} onChange={(e) => update(i, { quantity: e.target.value })} style={{ flex: 1 }} />
+          <input aria-label={ice ? 'Quantity' : 'Cartons'} required type="number" min="1" step="1" placeholder={ice ? 'Quantity' : 'Cartons'} value={l.quantity} onChange={(e) => update(i, { quantity: e.target.value })} style={{ flex: 1 }} />
         </div>
       ))}
       {capacity != null && thisLoad > 0 && (
@@ -167,7 +172,7 @@ function LoadForm({ onDone, loads }) {
   );
 }
 
-function ReceiveForm({ load, onDone }) {
+function ReceiveForm({ load, onDone, ice }) {
   const [counted, setCounted] = useState({});
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -181,20 +186,20 @@ function ReceiveForm({ load, onDone }) {
         items: load.items.map((i) => ({ product_id: i.product_id, counted_quantity: counted[i.product_id] === undefined || counted[i.product_id] === '' ? expected(i) : Number(counted[i.product_id]) }))
       });
       const short = (data.data.shortages || []).reduce((n, s) => n + s.short, 0);
-      onDone(short > 0 ? `The truck is received back. ${short} carton(s) were not found: reported to Logistics as a shortage.` : 'The truck is received back into the store.');
+      onDone(short > 0 ? `The truck is received back. ${short} ${ice ? 'unit(s) of ice' : 'carton(s)'} were not found: reported to Logistics as a shortage.` : 'The truck is received back into the store.');
     } catch (err) { setError(errText(err, 'Could not receive the truck')); } finally { setBusy(false); }
   }
   return (
     <form className="stacked-form" onSubmit={submit} style={{ marginTop: 10 }} aria-label={`Receive truck ${load.plate_number}`}>
       {error && <div className="error-box" style={{ gridColumn: '1/-1' }}>{error}</div>}
-      <p className="muted" style={{ gridColumn: '1/-1', margin: 0 }}>Count the cartons that are really on the truck. Only the cartons you count go back into the store.</p>
+      <p className="muted" style={{ gridColumn: '1/-1', margin: 0 }}>{ice ? 'Count the ice that is really on the truck. Only what you count goes back into the store.' : 'Count the cartons that are really on the truck. Only the cartons you count go back into the store.'}</p>
       {load.items.map((i) => (
         <label key={i.product_id}>{i.product_name} (should be {expected(i)})
           <input aria-label={`Counted ${i.product_name}`} type="number" min="0" max={expected(i)} step="1" placeholder={String(expected(i))}
             value={counted[i.product_id] ?? ''} onChange={(e) => setCounted((c) => ({ ...c, [i.product_id]: e.target.value }))} />
         </label>
       ))}
-      {missing > 0 && <div className="warning-box" style={{ gridColumn: '1/-1' }}>{missing} carton(s) are missing: they will be reported to Logistics as a shortage.</div>}
+      {missing > 0 && <div className="warning-box" style={{ gridColumn: '1/-1' }}>{missing} {ice ? 'unit(s) of ice are' : 'carton(s) are'} missing: they will be reported to Logistics as a shortage.</div>}
       <div style={{ gridColumn: '1/-1' }}><button className="btn" type="submit" disabled={busy}>{busy ? 'Receiving…' : 'Confirm and receive into the store'}</button></div>
     </form>
   );
