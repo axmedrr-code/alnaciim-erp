@@ -70,7 +70,10 @@ function FleetSection() {
               <label>Capacity</label>
               <div style={{ display: 'flex', gap: 8 }}>
                 <input type="number" step="0.01" value={form.capacity} onChange={(e) => setForm({ ...form, capacity: e.target.value })} />
-                <span style={{ alignSelf: 'center' }}>liters</span>
+                <select aria-label="Capacity unit" value={form.capacity_unit} onChange={(e) => setForm({ ...form, capacity_unit: e.target.value })} style={{ width: 130 }}>
+                  <option value="liters">liters (tanker)</option>
+                  <option value="cartons">cartons</option>
+                </select>
               </div>
             </div>
             <div className="form-field">
