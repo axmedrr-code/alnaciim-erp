@@ -6,6 +6,20 @@ import { useAuth } from '../../context/AuthContext';
 const stamp = (v) => (v ? new Date(v).toLocaleString() : '');
 const errText = (e, fallback) => e.response?.data?.error || fallback;
 const total = (items, key) => items.reduce((n, i) => n + Number(i[key] || 0), 0);
+const litres = (n) => `${(Math.round(Number(n || 0) * 100) / 100).toLocaleString()} L`;
+// the water on a truck in liters, against what the truck can carry
+function Capacity({ load }) {
+  if (!load.cartons_without_litres && !load.litres_on_truck) return null;
+  const cap = load.capacity_litres;
+  const pct = cap ? Math.round((load.litres_on_truck / cap) * 100) : null;
+  return (
+    <p style={{ margin: '8px 0', fontWeight: 600, color: load.over_capacity ? 'var(--danger, #b91c1c)' : undefined }} aria-label={`Water on truck ${load.plate_number}`}>
+      Water on the truck: {litres(load.litres_on_truck)}{cap ? ` of ${litres(cap)} (${pct}%)` : ''}
+      {load.over_capacity && ' — over the capacity of the truck'}
+      {load.cartons_without_litres > 0 && <span className="muted" style={{ fontWeight: 400 }}> · {load.cartons_without_litres} product(s) have no liters per carton (set it in Inventory → Products)</span>}
+    </p>
+  );
+}
 
 // Bottled water cartons on a truck. The Storekeeper loads a truck from the store, the cartons are sold from it through the Retail sale,
 // and when the truck is back the Storekeeper sees what is left on it, counts it and receives it into the store.
@@ -32,7 +46,7 @@ export default function TruckCartonsTab() {
       </div>
       {message && <div className="success-box">{message}</div>}
       {error && <div className="error-box">{String(error)}</div>}
-      {showLoad && <LoadForm onDone={() => done('The truck is loaded.')} />}
+      {showLoad && <LoadForm loads={loads} onDone={() => done('The truck is loaded.')} />}
 
       <h3 style={{ margin: '14px 0 8px' }}>On the trucks now</h3>
       {!loads ? <p className="muted">Loading…</p> : !loads.length ? <p className="muted">No truck is carrying cartons right now.</p> : loads.map((l) => (
@@ -48,10 +62,11 @@ export default function TruckCartonsTab() {
             </div>
           </div>
           <table className="simple-table" style={{ width: '100%' }} aria-label={`Cartons of truck ${l.plate_number}`}>
-            <thead><tr><th>Product</th><th>Loaded</th><th>Sold</th><th>On the truck now</th></tr></thead>
+            <thead><tr><th>Product</th><th>L / carton</th><th>Loaded</th><th>Sold</th><th>On the truck now</th><th>Liters now</th></tr></thead>
             <tbody>{l.items.map((i) => (
-              <tr key={i.product_id}><td>{i.product_name}</td><td>{i.loaded}</td><td>{i.sold}</td><td><strong>{i.on_truck}</strong></td></tr>))}</tbody>
+              <tr key={i.product_id}><td>{i.product_name}</td><td>{i.carton_litres ?? '—'}</td><td>{i.loaded}</td><td>{i.sold}</td><td><strong>{i.on_truck}</strong></td><td>{i.carton_litres ? litres(i.on_truck * i.carton_litres) : '—'}</td></tr>))}</tbody>
           </table>
+          <Capacity load={l} />
           {canLoad && <div className="toolbar" style={{ marginTop: 10 }}><button className="btn" onClick={() => { setMessage(null); setReceiving(l); }}>Receive back…</button></div>}
           {receiving?.id === l.id && <ReceiveForm load={l} onDone={(text) => done(text)} />}
         </div>
@@ -88,7 +103,7 @@ function RecentReturns({ tick }) {
   );
 }
 
-function LoadForm({ onDone }) {
+function LoadForm({ onDone, loads }) {
   const { user } = useAuth();
   const ownStore = user?.role === 'Storekeeper' ? String(user.assignedWarehouseId || '') : '';
   const { rows: trucks } = useApi('/trucks');
@@ -101,6 +116,14 @@ function LoadForm({ onDone }) {
   const [busy, setBusy] = useState(false);
   const activeTrucks = useMemo(() => (trucks || []).filter((t) => (t.status || 'active') === 'active'), [trucks]);
 
+  // the liters of this load, against the capacity of the truck (only when the capacity is given in liters)
+  const chosen = lines.map((l) => ({ qty: Number(l.quantity) || 0, per: (products || []).find((p) => String(p.id) === String(l.product_id))?.carton_litres })).filter((c) => c.qty > 0);
+  const thisLoad = chosen.reduce((n, c) => n + (c.per ? c.qty * c.per : 0), 0);
+  const noLitres = chosen.filter((c) => !c.per).length;
+  const truck = (trucks || []).find((t) => String(t.id) === String(truckId));
+  const capacity = truck?.capacity && (!truck.capacity_unit || /^lit/i.test(truck.capacity_unit)) ? Number(truck.capacity) : null;
+  const already = Number((loads || []).find((l) => String(l.truck_id) === String(truckId))?.litres_on_truck || 0);
+  const over = capacity != null && thisLoad + already > capacity;
   const update = (i, patch) => setLines((prev) => prev.map((l, idx) => (idx === i ? { ...l, ...patch } : l)));
   async function submit(e) {
     e.preventDefault(); setError(null); setBusy(true);
@@ -130,11 +153,18 @@ function LoadForm({ onDone }) {
         <div key={i} style={{ display: 'flex', gap: 8, gridColumn: '1/-1' }}>
           <select aria-label="Product" required value={l.product_id} onChange={(e) => update(i, { product_id: e.target.value })} style={{ flex: 2 }}>
             <option value="">{storeId ? 'Product…' : 'Select the store first…'}</option>
-            {(products || []).map((p) => <option key={p.id} value={p.id}>{p.name} — in store: {p.stock}</option>)}
+            {(products || []).map((p) => <option key={p.id} value={p.id}>{p.name} — in store: {p.stock}{p.carton_litres ? ` · ${p.carton_litres} L each` : ''}</option>)}
           </select>
           <input aria-label="Cartons" required type="number" min="1" step="1" placeholder="Cartons" value={l.quantity} onChange={(e) => update(i, { quantity: e.target.value })} style={{ flex: 1 }} />
         </div>
       ))}
+      {thisLoad > 0 && (
+        <div className={over ? 'warning-box' : 'muted'} style={{ gridColumn: '1/-1' }} role="status" aria-label="Liters of this load">
+          This load: {litres(thisLoad)}{already > 0 ? ` + ${litres(already)} already on the truck = ${litres(thisLoad + already)}` : ''}{capacity ? ` · capacity of the truck ${litres(capacity)}` : ''}
+          {over && ' — more than the truck can carry. You can still load it, but check the truck.'}
+          {noLitres > 0 && ` · ${noLitres} product(s) have no liters per carton and are not counted`}
+        </div>
+      )}
       <div style={{ gridColumn: '1/-1', display: 'flex', gap: 8 }}>
         <button type="button" className="secondary" onClick={() => setLines((p) => [...p, { product_id: '', quantity: '' }])}>+ Add product</button>
         <button className="btn" type="submit" disabled={busy}>{busy ? 'Loading…' : 'Load the truck'}</button>

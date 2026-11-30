@@ -48,6 +48,29 @@ const { start } = require('./harness');
   r = await load('store', { items: [{ product_id: BOT, quantity: 10 }] }); rep('Loading again adds to the same open load (50)', r.s === 201 && r.d.id === L1.id && r.d.items[0].loaded === 50 && (await stock(BOT, FGW)) === 50 && (await stock(BOT, C1)) === 50);
   r = await api('admin', 'POST', '/truck-cartons', { truck_id: T1, source_warehouse_id: FGW2, items: [{ product_id: BOT, quantity: 1 }] }); rep('An open truck cannot be loaded from another store (409)', r.s === 409, `[${r.s}] ${r.e}`);
 
+  // ---------- liters: cartons come in different sizes, so the water on a truck is counted in liters against the truck's capacity
+  r = await api('admin', 'GET', `/products/${BOT}`); rep('A carton product has no liters figure until one is set', r.s === 200 && r.d.carton_litres === null, `[${r.s}]`);
+  r = await api('admin', 'PUT', `/products/${BOT}`, { carton_litres: 0 }); rep('Liters per carton of zero is refused (400)', r.s === 400, `[${r.s}]`);
+  r = await api('admin', 'PUT', `/products/${BOT}`, { carton_litres: -5 }); rep('Negative liters per carton is refused (400)', r.s === 400, `[${r.s}]`);
+  r = await api('cash', 'PUT', `/products/${BOT}`, { carton_litres: 12 }); rep('A Cashier cannot set the liters of a carton (403)', r.s === 403, `[${r.s}]`);
+  r = await api('admin', 'PUT', `/products/${BOT}`, { carton_litres: 12 }); rep('The Admin sets 12 liters per carton', r.s === 200 && Number(r.d.carton_litres) === 12, `[${r.s}] ${r.e}`);
+  let lo = (await listOf('store')).find((x) => x.id === L1.id);
+  rep('The truck shows the cartons in liters: 50 x 12 = 600 L, no capacity yet', lo.items[0].carton_litres === 12 && lo.litres_on_truck === 600 && lo.capacity_litres === null && lo.over_capacity === false && lo.cartons_without_litres === 0);
+  await q(`update trucks set capacity = 1000, capacity_unit = 'liters' where id = $1`, [T1]);
+  lo = (await listOf('store')).find((x) => x.id === L1.id);
+  rep('With a capacity of 1000 L, 600 L is within it', lo.capacity_litres === 1000 && lo.litres_on_truck === 600 && lo.over_capacity === false);
+  await q(`update trucks set capacity = 500 where id = $1`, [T1]);
+  lo = (await listOf('store')).find((x) => x.id === L1.id);
+  rep('With a capacity of 500 L, 600 L is over it (a warning, not a block)', lo.capacity_litres === 500 && lo.over_capacity === true);
+  await q(`update trucks set capacity_unit = 'kg' where id = $1`, [T1]);
+  lo = (await listOf('store')).find((x) => x.id === L1.id);
+  rep('A capacity given in kg is not compared with liters', lo.capacity_litres === null && lo.over_capacity === false);
+  await q(`update trucks set capacity = null, capacity_unit = null where id = $1`, [T1]);
+  r = await api('admin', 'PUT', `/products/${BOT}`, { carton_litres: null }); rep('The liters figure can be cleared', r.s === 200 && r.d.carton_litres === null);
+  lo = (await listOf('store')).find((x) => x.id === L1.id);
+  rep('Without it the truck says how many products have no liters figure', lo.litres_on_truck === 0 && lo.cartons_without_litres === 1);
+  await api('admin', 'PUT', `/products/${BOT}`, { carton_litres: 12 });
+
   // ---------- who sees what
   for (const who of ['store', 'de', 'rsup', 'sales', 'admin']) { const l = await listOf(who); rep(`${who}: sees the truck with 50 cartons on it`, l.some((x) => x.id === L1.id && x.items[0].on_truck === 50)); }
   rep('A Storekeeper of another store does not see it', !(await listOf('store2')).some((x) => x.id === L1.id));
