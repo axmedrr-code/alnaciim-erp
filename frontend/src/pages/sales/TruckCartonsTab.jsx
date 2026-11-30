@@ -111,7 +111,7 @@ function LoadForm({ onDone, loads }) {
   const [lines, setLines] = useState([{ product_id: '', quantity: '' }]);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
-  const activeTrucks = useMemo(() => (trucks || []).filter((t) => (t.status || 'active') === 'active'), [trucks]);
+  const activeTrucks = useMemo(() => (trucks || []).filter((t) => (t.status || 'active') === 'active' && !/^lit/i.test(t.capacity_unit || '')), [trucks]);
 
   // the cartons of this load, against the capacity of the truck (only when the capacity is given in cartons)
   const thisLoad = lines.reduce((n, l) => n + (Number(l.quantity) || 0), 0);

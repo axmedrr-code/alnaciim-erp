@@ -155,6 +155,7 @@ router.post('/', requireRole(...LOAD_ROLES), asyncHandler(async (req, res) => {
     const truck = (await client.query('SELECT * FROM trucks WHERE id = $1 FOR UPDATE', [truckId])).rows[0];
     if (!truck || truck.archived_at) throw new ApiError(404, 'Truck not found');
     if (truck.status && truck.status !== 'active') throw new ApiError(409, `Truck ${truck.plate_number} is ${truck.status}, it cannot be loaded`);
+    if (/^lit/i.test(truck.capacity_unit || '')) throw new ApiError(409, `Truck ${truck.plate_number} is a tanker (capacity in liters): cartons are loaded on a carton truck`);
     const source = (await client.query('SELECT id, is_active FROM warehouses WHERE id = $1', [sourceId])).rows[0];
     if (!source || !source.is_active) throw new ApiError(404, 'Source warehouse not found');
     const okProducts = (await client.query(

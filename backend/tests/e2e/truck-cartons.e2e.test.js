@@ -48,6 +48,11 @@ const { start } = require('./harness');
   r = await load('store', { items: [{ product_id: BOT, quantity: 10 }] }); rep('Loading again adds to the same open load (50)', r.s === 201 && r.d.id === L1.id && r.d.items[0].loaded === 50 && (await stock(BOT, FGW)) === 50 && (await stock(BOT, C1)) === 50);
   r = await api('admin', 'POST', '/truck-cartons', { truck_id: T1, source_warehouse_id: FGW2, items: [{ product_id: BOT, quantity: 1 }] }); rep('An open truck cannot be loaded from another store (409)', r.s === 409, `[${r.s}] ${r.e}`);
 
+  // a truck whose capacity is in liters is a tanker: cartons are not loaded on it
+  const TTANK = await mkT('T');
+  await q(`update trucks set capacity = 5000, capacity_unit = 'liters' where id = $1`, [TTANK]);
+  r = await load('store', { truck_id: TTANK }); rep('A tanker (capacity in liters) cannot be loaded with cartons (409), nothing moves', r.s === 409 && /tanker/.test(r.e || '') && (await stock(BOT, FGW)) === 50, `[${r.s}] ${r.e}`);
+
   // ---------- capacity in cartons: the cartons on a truck against how many cartons the truck can carry
   let lo = (await listOf('store')).find((x) => x.id === L1.id);
   rep('The truck shows how many cartons are on it, and no capacity until one is set', lo.cartons_on_truck === 50 && lo.capacity_cartons === null && lo.over_capacity === false);

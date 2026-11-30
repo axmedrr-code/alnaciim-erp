@@ -237,7 +237,7 @@ function OpenRouteSessionModal({ user, trucks, products, warehouses, existingLoa
         <label>Truck
           <select required value={truckId} onChange={(e) => setTruckId(e.target.value)}>
             <option value="">Select…</option>
-            {trucks?.filter((t) => !existingLoads?.some((l) => l.truck_id === t.id && l.status === 'loaded')).map((t) => (
+            {trucks?.filter((t) => (t.status || 'active') === 'active' && !/^carton/i.test(t.capacity_unit || '') && !existingLoads?.some((l) => l.truck_id === t.id && l.status === 'loaded')).map((t) => (
               <option key={t.id} value={t.id}>{t.plate_number}</option>
             ))}
           </select>
