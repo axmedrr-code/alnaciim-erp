@@ -41,8 +41,8 @@ export default function UsersTab() {
           {error && <div className="error-box" style={{ gridColumn: '1/-1' }}>{error}</div>}
           <label>Employee Code<input required value={form.employee_code} onChange={(e) => setForm({ ...form, employee_code: e.target.value })} /></label>
           <label>Full Name<input required value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} /></label>
-          <label>Email<input required type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></label>
-          <label>Password<input required type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} /></label>
+          <label>Email<input required type="email" autoComplete="off" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></label>
+          <label>Password<input required type="password" autoComplete="new-password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} /></label>
           <label>Role
             <select required value={form.role_id} onChange={(e) => setForm({ ...form, role_id: e.target.value })}>
               <option value="">Select…</option>
