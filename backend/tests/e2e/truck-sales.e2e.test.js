@@ -23,6 +23,9 @@ const { start } = require('./harness');
     extra ? [`TST-TSL-C${n}${sfx}`.slice(0, 20), `TST TSL Customer ${n} ${sfx}`, `${830000 + (stamp % 90000) + n}`, credit, extra] : [`TST-TSL-C${n}${sfx}`.slice(0, 20), `TST TSL Customer ${n} ${sfx}`, `${830000 + (stamp % 90000) + n}`, credit]))[0].id;
   const CU = await mkC(1), CU2 = await mkC(2), CICE = await mkC(3, 'ice'), CBULK = await mkC(4, 'bulk_water');
   const nameOf = async (id) => (await q('select name from customers where id=$1', [id]))[0].name;
+  // a user finds only HIS customers (registered by him, given to him, or sold to): these three belong to the salesman
+  await q('update customers set sales_rep_id = $1 where id = any($2::int[])', [U.rep.id, [CU, CICE, CBULK]]);
+  await q(`update customers set phone = '+252 90-123 4567' where id = $1`, [CU]);
   await q('update users set assigned_warehouse_id=$1 where id=$2', [FGW, U.store.id]);
   let r = await api('admin', 'POST', '/inventory/movements', { product_id: BOT, warehouse_id: FGW, movement_type: 'IN', quantity: 100, reference_type: 'adjustment' });
   rep('Setup: 100 cartons in the store', r.s === 201 && (await stock(BOT, FGW)) === 100);
@@ -56,13 +59,27 @@ const { start } = require('./harness');
   r = await api('rep', 'GET', `/truck-sales/customers?q=${encodeURIComponent((await nameOf(CU)).slice(0, 20))}`); rep('The salesman finds a customer by name', r.s === 200 && r.d.some((c) => c.id === CU), `[${r.s}]`);
   r = await api('rep', 'GET', `/truck-sales/customers?q=${encodeURIComponent((await nameOf(CICE)).slice(0, 20))}`); rep('An Ice customer is not offered (bottled water only)', r.s === 200 && !r.d.some((c) => c.id === CICE));
   r = await api('rep', 'GET', `/truck-sales/customers?q=${encodeURIComponent((await nameOf(CBULK)).slice(0, 20))}`); rep('A Bulk Water customer is not offered', r.s === 200 && !r.d.some((c) => c.id === CBULK));
+  for (const [label, qs] of [['digits only', '901234567'], ['with spaces', '90 123 4567'], ['with the country code', '+252901234567'], ['a part of it', '1234567'], ['written with dashes', '90-123-4567']]) {
+    r = await api('rep', 'GET', `/truck-sales/customers?q=${encodeURIComponent(qs)}`); rep(`The salesman finds a customer by phone number (${label})`, r.s === 200 && r.d.some((c) => c.id === CU), `[${r.s}] ${JSON.stringify(r.d)}`);
+  }
+  // the stored number is "+252 90-123 4567": "34" is not written together in it (the digits are, once spaces are ignored), "234" likewise
+  r = await api('rep', 'GET', '/truck-sales/customers?q=34'); rep('Two digits are too few to match a phone ignoring its spaces', r.s === 200 && !r.d.some((c) => c.id === CU));
+  r = await api('rep', 'GET', '/truck-sales/customers?q=234'); rep('Three digits are enough', r.s === 200 && r.d.some((c) => c.id === CU));
+  r = await api('drv', 'GET', `/truck-sales/customers?q=${encodeURIComponent((await nameOf(CU)).slice(0, 20))}`); rep('The driver does not find the salesman\'s customer by name (each user sees only his own)', r.s === 200 && !r.d.some((c) => c.id === CU), `[${r.s}]`);
+  r = await api('drv', 'GET', '/truck-sales/customers?q=901234567'); rep('...nor by phone number', r.s === 200 && !r.d.some((c) => c.id === CU));
+  r = await api('rep', 'GET', `/truck-sales/customers?q=${encodeURIComponent((await nameOf(CU2)).slice(0, 20))}`); rep('A customer nobody owns is not found (he registers one, or the Sales Manager gives him one)', r.s === 200 && !r.d.some((c) => c.id === CU2));
   r = await api('rep', 'GET', '/truck-sales/customers?q=a'); rep('One letter does not search', r.s === 200 && r.d.length === 0);
   r = await api('rep2', 'GET', '/truck-sales/customers?q=TST TSL'); rep('Without a truck there is no customer search (403)', r.s === 403);
   const phone = `07${String(stamp).slice(-8)}`;
   r = await api('rep', 'POST', '/truck-sales/customers', { name: `TST Walk-in ${sfx}`, phone }); const NEW = r.d || {};
   rep('The salesman registers a new customer on the spot: bottled water, cash only until a limit is set', r.s === 201 && NEW.hno && NEW.credit_limit === 0.01, `[${r.s}] ${r.e}`);
   rep('...with business line bottled water and an audit entry', (await q('select business_line from customers where id=$1', [NEW.id]))[0].business_line === 'bottled_water' && Number((await q(`select count(*) n from audit_logs where entity_type='customer' and entity_id=$1`, [NEW.id]))[0].n) >= 1);
-  r = await api('drv', 'POST', '/truck-sales/customers', { name: `TST Other ${sfx}`, phone }); rep('The same phone number cannot be registered twice (409)', r.s === 409, `[${r.s}] ${r.e}`);
+  rep('...and the customer is his (sales_rep_id)', (await q('select sales_rep_id from customers where id=$1', [NEW.id]))[0].sales_rep_id === U.rep.id);
+  r = await api('rep', 'GET', `/truck-sales/customers?q=${encodeURIComponent(`TST Walk-in ${sfx}`)}`); rep('The salesman finds the customer he registered', r.s === 200 && r.d.some((c) => c.id === NEW.id));
+  r = await api('rep', 'GET', `/truck-sales/customers?q=${phone}`); rep('...by the phone number too', r.s === 200 && r.d.some((c) => c.id === NEW.id));
+  r = await api('drv', 'GET', `/truck-sales/customers?q=${encodeURIComponent(`TST Walk-in ${sfx}`)}`); rep('The driver of the same truck does not find it', r.s === 200 && !r.d.some((c) => c.id === NEW.id));
+  r = await api('drv', 'POST', '/truck-sales/customers', { name: `TST Other ${sfx}`, phone }); rep('The same phone number cannot be registered twice (409), and another seller\'s customer is not named', r.s === 409 && /another seller/.test(r.e || '') && !(r.e || '').includes(`TST Walk-in`), `[${r.s}] ${r.e}`);
+  r = await api('rep', 'POST', '/truck-sales/customers', { name: `TST Again ${sfx}`, phone }); rep('The same seller is told to search for his own customer (409)', r.s === 409 && /search for the customer/.test(r.e || ''), `[${r.s}] ${r.e}`);
   r = await api('drv', 'POST', '/truck-sales/customers', { name: 'x' }); rep('A name that is too short is refused (400)', r.s === 400);
   r = await api('cash', 'POST', '/truck-sales/customers', { name: `TST Cashier ${sfx}` }); rep('A Cashier cannot register through Truck Sales (403)', r.s === 403);
 
@@ -86,6 +103,11 @@ const { start } = require('./harness');
   r = await sale('rep', { customer_id: CBULK }); rep('A Bulk Water customer is refused (400)', r.s === 400);
   r = await sale('cash', { warehouse_id: C1, items: [{ product_id: BOT, quantity: 5, unit_price: 20 }] }); rep('A Cashier can still sell from the truck on the Retail screen (as before)', r.s === 201);
   rep('Cartons on the truck: 40 - 5 - 5 - 3 - 5 = 22', (await stock(BOT, C1)) === 22);
+
+  // a customer he has sold to is his too, and one the Sales Manager gives him
+  r = await api('drv', 'GET', `/truck-sales/customers?q=${encodeURIComponent(`TST Walk-in ${sfx}`)}`); rep('The driver found the customer after selling to him (a customer sold to is his)', r.s === 200 && r.d.some((c) => c.id === NEW.id));
+  await q('update customers set sales_rep_id = $1 where id = $2', [U.rep.id, CU2]);
+  r = await api('rep', 'GET', `/truck-sales/customers?q=${encodeURIComponent((await nameOf(CU2)).slice(0, 20))}`); rep('A customer given to the salesman (sales rep set) is found', r.s === 200 && r.d.some((c) => c.id === CU2));
 
   // ---------- who owes, and collecting
   r = await api('drv', 'GET', '/truck-sales/debtors'); rep('The driver sees who owes for this truck (the credit customer, 60)', r.s === 200 && r.d.length === 1 && r.d[0].id === CU && r.d[0].owed === 60 && r.d[0].name === await nameOf(CU), `[${r.s}] ${JSON.stringify(r.d)}`);
