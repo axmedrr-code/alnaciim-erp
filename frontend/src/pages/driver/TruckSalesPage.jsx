@@ -107,7 +107,7 @@ function SellTab({ truck, stock, onSold }) {
           </div>
         ) : (
           <div>
-            <input aria-label="Find a customer" placeholder="Search your customers by name, HNO or phone…" value={text} onChange={(e) => setText(e.target.value)} autoComplete="off" />
+            <input aria-label="Find a customer" placeholder="Search your customers by name, HNO or phone…" value={text} onChange={(e) => setText(e.target.value)} autoComplete="off" style={{ width: '100%', boxSizing: 'border-box' }} />
             {debounced.length >= 2 && (
               <div style={{ marginTop: 6 }}>
                 {loading && !found ? <div className="muted">Searching…</div> : found?.length ? found.map((c) => (
@@ -124,14 +124,14 @@ function SellTab({ truck, stock, onSold }) {
       <section className="card" aria-label="Cartons to sell">
         <h3 style={{ marginTop: 0 }}>Cartons</h3>
         {lines.map((l, i) => (
-          <div key={i} style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
-            <select aria-label="Product" required value={l.product_id} onChange={(e) => update(i, { product_id: e.target.value })} style={{ flex: 2 }}>
+          <div key={i} style={{ display: 'flex', gap: 8, marginBottom: 8, maxWidth: '100%' }}>
+            <select aria-label="Product" required value={l.product_id} onChange={(e) => update(i, { product_id: e.target.value })} style={{ flex: 2, minWidth: 0 }}>
               <option value="">Product…</option>
               {stock.map((s) => <option key={s.product_id} value={s.product_id}>{s.name} ({s.quantity} left)</option>)}
             </select>
-            <input aria-label="Cartons" required type="number" min="1" step="1" placeholder="Qty" value={l.quantity} onChange={(e) => update(i, { quantity: e.target.value })} style={{ flex: 1 }} />
+            <input aria-label="Cartons" required type="number" min="1" step="1" placeholder="Qty" value={l.quantity} onChange={(e) => update(i, { quantity: e.target.value })} style={{ flex: 1, minWidth: 0 }} />
             {lines.length > 1 && (
-              <button type="button" className="secondary" aria-label={`Remove line ${i + 1}`} title="Remove this line" onClick={() => setLines((p) => p.filter((_, idx) => idx !== i))}>×</button>
+              <button type="button" className="secondary" aria-label={`Remove line ${i + 1}`} title="Remove this line" style={{ flex: '0 0 auto' }} onClick={() => setLines((p) => p.filter((_, idx) => idx !== i))}>×</button>
             )}
           </div>
         ))}
