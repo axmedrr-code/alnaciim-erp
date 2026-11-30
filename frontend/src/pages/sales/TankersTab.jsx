@@ -19,7 +19,7 @@ function FleetSection() {
   const canEditOperational = isAdmin || MANAGER_ROLES.includes(user?.role);
   const { rows, reload } = useApi('/trucks');
   const { rows: users } = useApi('/users');
-  const drivers = users?.filter((u) => u.role_name === 'Driver');
+  const drivers = users?.filter((u) => u.role_name === 'Driver' && u.is_active !== false);
   const salesmen = users?.filter((u) => u.role_name === 'Sales Rep' && u.is_active !== false);
   const [form, setForm] = useState(EMPTY_FORM);
   const [showForm, setShowForm] = useState(false);
@@ -70,10 +70,7 @@ function FleetSection() {
               <label>Capacity</label>
               <div style={{ display: 'flex', gap: 8 }}>
                 <input type="number" step="0.01" value={form.capacity} onChange={(e) => setForm({ ...form, capacity: e.target.value })} />
-                <select value={form.capacity_unit} onChange={(e) => setForm({ ...form, capacity_unit: e.target.value })} style={{ width: 100 }}>
-                  <option value="liters">liters</option>
-                  <option value="kg">kg</option>
-                </select>
+                <span style={{ alignSelf: 'center' }}>liters</span>
               </div>
             </div>
             <div className="form-field">
