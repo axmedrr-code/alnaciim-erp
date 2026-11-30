@@ -23,7 +23,9 @@ export default function Table({
     const q = search.trim().toLowerCase();
     return rows.filter((row) =>
       columns.some((col) => {
-        const raw = col.render ? col.render(row) : getValue(row, col.key);
+        // a column whose cell is built from elements is searched by its `searchText`, or else by the value of its key (never by nothing)
+        let raw = col.searchText ? col.searchText(row) : (col.render ? col.render(row) : getValue(row, col.key));
+        if (typeof raw === 'object' && raw !== null) raw = col.searchText ? '' : getValue(row, col.key);
         const text = typeof raw === 'object' && raw !== null ? '' : String(raw ?? '');
         return text.toLowerCase().includes(q);
       })

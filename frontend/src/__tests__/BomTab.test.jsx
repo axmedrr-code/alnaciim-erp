@@ -86,3 +86,23 @@ describe('Bill of materials: the stock is shown while the recipe is made', () =>
     expect(within(row(0).select).getByRole('option', { name: 'Cap' })).toBeInTheDocument();
   });
 });
+
+describe('Bill of materials: a product has only one', () => {
+  const withBoms = () => {
+    const prev = client.get.getMockImplementation();
+    client.get.mockImplementation((url) => {
+      const u = String(url);
+      if (u === '/production/bom') return send([{ id: 5, product_id: 9, name: 'rays 500ml', is_active: true, item_count: 2 }]);
+      return prev(url);
+    });
+  };
+  it('says which products already have one, and refuses to make a second before the Save fails', async () => {
+    withBoms();
+    await open();
+    const fg = screen.getByText('Finished Good').closest('.form-field').querySelector('select');
+    expect(within(fg).getByRole('option', { name: 'Bottled Water 500ml (24-pack) — has a BOM' })).toBeInTheDocument();
+    fireEvent.change(fg, { target: { value: '9' } });
+    expect(screen.getByRole('alert')).toHaveTextContent('already has the Bill of Materials “rays 500ml”');
+    expect(screen.getByRole('button', { name: /Save BOM/ })).toBeDisabled();
+  });
+});

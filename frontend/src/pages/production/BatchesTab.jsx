@@ -38,7 +38,9 @@ export default function BatchesTab({ productionType }) {
   const { rows: machines } = useApi('/production/machines');
   const { rows: products } = useApi('/products?type=finished_good');
   const { rows: warehouses } = useApi('/warehouses');
+  const { rows: boms } = useApi('/production/bom'); // a product has one bill of materials: the recipe the order will consume
   const [form, setForm] = useState(emptyForm(productionType));
+  const formBom = form.product_id ? boms?.find((b) => String(b.product_id) === String(form.product_id)) : null;
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [error, setError] = useState(null);
@@ -154,6 +156,9 @@ export default function BatchesTab({ productionType }) {
                 <option value="">Select…</option>
                 {products?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
               </select>
+              {form.product_id && boms && (formBom
+                ? <span className="muted" style={{ fontSize: 12 }} aria-label="Bill of materials of the product">Bill of Materials: <strong>{formBom.name}</strong> · {formBom.item_count} material(s){formBom.is_active ? '' : ' · inactive'}</span>
+                : <span style={{ fontSize: 12, color: 'var(--danger, #b91c1c)' }} aria-label="Bill of materials of the product">This product has no Bill of Materials yet: create it in Production → Bill of Materials, or the materials must be entered when the order is completed.</span>)}
             </div>
             <div className="form-field">
               <label>Finished Goods Warehouse</label>
@@ -186,7 +191,8 @@ export default function BatchesTab({ productionType }) {
           columns={[
             { key: 'batch_number', header: 'Batch #' },
             ...(productionType ? [] : [{ key: 'production_type', header: 'Type', render: (r) => TYPE_LABEL[r.production_type] || r.production_type }]),
-            { key: 'product_name', header: 'Product', render: (r) => <div><div>{r.product_name || <span style={{ color: 'var(--danger)' }}>No output product</span>}</div><div className="muted" style={{ fontSize: 11.5 }}>{r.machine_name}</div></div> },
+            { key: 'product_name', header: 'Product', searchText: (r) => `${r.product_name || ''} ${r.machine_name || ''}`, render: (r) => <div><div>{r.product_name || <span style={{ color: 'var(--danger)' }}>No output product</span>}</div><div className="muted" style={{ fontSize: 11.5 }}>{r.machine_name}</div></div> },
+            { key: 'bom_name', header: 'Bill of Materials', render: (r) => (r.bom_name ? (r.bom_active ? r.bom_name : `${r.bom_name} (inactive)`) : '—') },
             { key: 'actual_qty', header: 'Quantity', render: (r) => <div><div>{r.actual_qty == null ? '—' : Number(r.actual_qty)} / {Number(r.planned_qty) || '—'} {r.unit}</div>{Number(r.wastage_qty) > 0 && <div className="muted" style={{ fontSize: 11.5 }}>wastage {Number(r.wastage_qty)} {r.unit}</div>}</div> },
             { key: 'status', header: 'Status', render: (r) => { const [label, tone] = batchState(r); return <span className={`badge badge--${tone}`}>{label}</span>; } },
             canManage && {
@@ -212,7 +218,7 @@ export default function BatchesTab({ productionType }) {
           ].filter(Boolean)}
           rows={shown}
           emptyText={view === 'mine' ? 'Nothing needs your action. Switch to All batches to see the rest.' : 'No production orders yet.'}
-          searchable searchPlaceholder="Search batch #, machine, product…" sortable pageSize={10}
+          searchable searchPlaceholder="Search batch #, machine, product, bill of materials…" sortable pageSize={10}
         />
       </div>
       {completing && <CompleteBatchPanel batch={completing} warehouses={warehouses} onClose={() => setCompleting(null)} onDone={panelDone} />}

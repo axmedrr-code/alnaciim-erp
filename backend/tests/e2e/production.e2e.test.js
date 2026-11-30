@@ -171,6 +171,17 @@ const { start } = require('./harness');
   // ---------- audit + integrity
   const aud = await q(`select count(*)::int n from audit_logs where entity_type='production_batch' and entity_id = any($1)`, [[A.id, B.id, C.id, E.id]]);
   rep('Production batch changes are in the audit trail', aud[0].n >= 12, `rows=${aud[0].n}`);
+  // ---------- the order shows the bill of materials of its product (a product has exactly one), so it can be found by its name
+  r = await api('pm1', 'GET', '/production/batches'); const ba = (r.d || []).find((b) => b.id === A.id);
+  rep('The order list shows the name of the BOM the order consumes', r.s === 200 && ba && ba.bom_name === 'E2E BOM' && ba.bom_active === true && ba.bom_id > 0, `[${r.s}] ${ba && ba.bom_name}`);
+  const FGnone = await mkProd('PFGnb', 'finished_good');
+  r = await mkBatch('NB', { product_id: FGnone }); const NB = r.d || {};
+  r = await api('pm1', 'GET', '/production/batches'); const nbl = (r.d || []).find((b) => b.id === NB.id);
+  rep('An order whose product has no BOM shows none (it is still listed once)', r.s === 200 && nbl && nbl.bom_name === null && (r.d || []).filter((b) => b.id === NB.id).length === 1);
+  r = await api('pm1', 'GET', '/production/bom'); const bomA = (r.d || []).find((b) => b.product_id === FG);
+  rep('The BOM list says how many materials each BOM has', r.s === 200 && bomA && bomA.item_count === 1, `[${r.s}]`);
+  r = await api('pm1', 'POST', '/production/bom', { product_id: FG, name: 'E2E second BOM', items: [{ raw_material_product_id: RM, quantity_per_unit: 1 }] }); rep('A product cannot get a second BOM (409)', r.s === 409 || r.s === 400, `[${r.s}] ${r.e}`);
+  r = await api('pm1', 'GET', '/production/batches'); rep('...and the orders of that product are still listed once each', (r.d || []).filter((b) => b.id === A.id).length === 1);
   for (const [label, pid] of [['raw material', RM], ['finished good', FG], ['preform', PRE], ['label', LAB]]) {
     const sl = Number((await q('select coalesce(sum(quantity),0) n from stock_levels where product_id=$1', [pid]))[0].n);
     const sm = Number((await q('select coalesce(sum(signed_quantity),0) n from stock_movements where product_id=$1', [pid]))[0].n);
