@@ -132,6 +132,13 @@ function LoadForm({ onDone, loads, kind }) {
       onDone();
     } catch (err) { setError(errText(err, 'Could not load the truck')); } finally { setBusy(false); }
   }
+  if (user?.role === 'Storekeeper' && !ownStore) {
+    return (
+      <div className="warning-box" role="alert" style={{ marginBottom: 14 }}>
+        No store is assigned to you, so there is nothing to load from. Ask the Admin to assign your store (Settings → Users → Assigned Warehouse), then sign in again.
+      </div>
+    );
+  }
   return (
     <form className="stacked-form card" onSubmit={submit} style={{ marginBottom: 14 }}>
       {error && <div className="error-box" style={{ gridColumn: '1/-1' }}>{error}</div>}

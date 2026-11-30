@@ -15,7 +15,7 @@ router.param('id', (req, res, next, v) => (/^\d+$/.test(String(v)) && Number(v) 
 
 router.get('/', requireRole('Admin'), asyncHandler(async (req, res) => {
   const { rows } = await pool.query(
-    `SELECT u.id, u.employee_code, u.full_name, u.email, u.department, u.phone, u.is_active,
+    `SELECT u.id, u.employee_code, u.full_name, u.email, u.department, u.phone, u.is_active, u.assigned_warehouse_id, u.role_id,
             r.name AS role_name, w.name AS assigned_warehouse_name
      FROM users u JOIN roles r ON r.id = u.role_id LEFT JOIN warehouses w ON w.id = u.assigned_warehouse_id
      ORDER BY u.full_name`
@@ -23,11 +23,21 @@ router.get('/', requireRole('Admin'), asyncHandler(async (req, res) => {
   res.json({ data: rows, error: null });
 }));
 
+// A person is assigned to a store that exists and is in use (never to an inactive one, or to the stock place of a truck).
+async function assertAssignableWarehouse(client, warehouseId) {
+  if (warehouseId === undefined || warehouseId === null) return;
+  const w = (await client.query('SELECT id, code, is_active, location FROM warehouses WHERE id = $1', [warehouseId])).rows[0];
+  if (!w) throw new ApiError(400, 'This warehouse does not exist');
+  if (!w.is_active) throw new ApiError(400, 'This warehouse is not in use: choose an active one');
+  if (/^TRK-/.test(w.code || '') || w.location === 'On the truck') throw new ApiError(400, 'The stock place of a truck cannot be a person\'s store');
+}
+
 router.post('/', requireRole('Admin'), validate(schemas.userCreate), asyncHandler(async (req, res) => {
   const { employee_code, full_name, email, password, role_id, department, department_id, phone, assigned_warehouse_id } = req.body;
   const passwordHash = await bcrypt.hash(password, 10);
 
   const result = await withTransaction(async (client) => {
+    await assertAssignableWarehouse(client, assigned_warehouse_id || null);
     const { rows } = await client.query(
       `INSERT INTO users (employee_code, full_name, email, password_hash, role_id, department, department_id, phone, assigned_warehouse_id)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
@@ -56,6 +66,9 @@ router.put('/:id', requireRole('Admin'), validate(schemas.userUpdate), asyncHand
       [req.params.id]
     );
     if (!before[0]) throw new ApiError(404, 'User not found');
+    if (req.body.assigned_warehouse_id !== undefined && Number(req.body.assigned_warehouse_id || 0) !== Number(before[0].assigned_warehouse_id || 0)) {
+      await assertAssignableWarehouse(client, req.body.assigned_warehouse_id);
+    }
     // Lock-out protection: an Admin cannot disable or demote their own account, and the last active Admin can never be
     // disabled or demoted, otherwise nobody could administer the system any more.
     const losesAdmin = (req.body.is_active === false && before[0].is_active) || (req.body.role_id !== undefined && Number(req.body.role_id) !== Number(before[0].role_id));

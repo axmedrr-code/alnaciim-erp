@@ -147,4 +147,19 @@ describe('Truck cartons: which trucks can be loaded', () => {
     const names = [...truck.querySelectorAll('option')].map((o) => o.textContent);
     expect(names).toEqual(['Select…', 'CARTON-1', 'NOUNIT-2']);
   });
+
+  it('a Storekeeper with no store assigned is told so, instead of a form that cannot work', async () => {
+    renderAs('Storekeeper', { assignedWarehouseId: null });
+    fireEvent.click(await screen.findByRole('button', { name: '+ Load cartons on a truck' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('No store is assigned to you');
+    expect(screen.getByRole('alert')).toHaveTextContent('Settings → Users → Assigned Warehouse');
+    expect(screen.queryByRole('button', { name: 'Load the truck' })).toBeNull();
+  });
+
+  it('the Admin still chooses the store', async () => {
+    renderAs('Admin');
+    fireEvent.click(await screen.findByRole('button', { name: '+ Load cartons on a truck' }));
+    expect(await screen.findByRole('button', { name: 'Load the truck' })).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
 });

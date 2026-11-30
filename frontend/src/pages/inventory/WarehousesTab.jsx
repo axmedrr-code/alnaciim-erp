@@ -13,6 +13,12 @@ export default function WarehousesTab() {
   const [form, setForm] = useState(EMPTY_FORM);
   const [showForm, setShowForm] = useState(false);
   const [error, setError] = useState(null);
+  // The list shows the stores that are in use. The inactive ones (kept for their history) and the stock places of the trucks are behind a switch.
+  const [showInactive, setShowInactive] = useState(false);
+  const [showTrucks, setShowTrucks] = useState(false);
+  const isTruckPlace = (w) => /^TRK-/.test(w.code || '') || w.location === 'On the truck';
+  const shown = (rows || []).filter((w) => (showInactive || w.is_active) && (showTrucks || !isTruckPlace(w)));
+  const hiddenCount = (rows || []).length - shown.length;
 
   async function handleSubmit(e) {
     e.preventDefault();
@@ -51,6 +57,11 @@ export default function WarehousesTab() {
         </form>
       )}
 
+      <div className="toolbar" style={{ gap: 16, alignItems: 'center' }}>
+        <label style={{ fontWeight: 400 }}><input type="checkbox" checked={showInactive} onChange={(e) => setShowInactive(e.target.checked)} /> Show inactive</label>
+        <label style={{ fontWeight: 400 }}><input type="checkbox" checked={showTrucks} onChange={(e) => setShowTrucks(e.target.checked)} /> Show truck stock places</label>
+        {rows && hiddenCount > 0 && <span className="muted">{hiddenCount} hidden</span>}
+      </div>
       <div className="card">
         <Table
           columns={[
@@ -58,9 +69,12 @@ export default function WarehousesTab() {
             { key: 'name', header: 'Name' },
             { key: 'type', header: 'Type' },
             { key: 'location', header: 'Location' },
-            { key: 'manager_name', header: 'Manager' }
+            { key: 'manager_name', header: 'Manager' },
+            { key: 'is_active', header: 'Status', render: (r) => (r.is_active ? 'Active' : 'Inactive') }
           ]}
-          rows={rows}
+          rows={rows ? shown : rows}
+          emptyText="No warehouses to show."
+          searchable searchPlaceholder="Search warehouses…" sortable
         />
       </div>
     </div>
