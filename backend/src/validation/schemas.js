@@ -5,6 +5,8 @@ const money = z.coerce.number().nonnegative();
 const qty = z.coerce.number().positive();
 const qtyNonNeg = z.coerce.number().nonnegative();
 const idOptional = z.union([id, z.null()]).optional();
+// liters in ONE carton (a blank value clears it)
+const cartonLitres = z.preprocess((v) => (v === '' ? null : v), z.union([z.null(), z.coerce.number().positive().max(100000)])).optional();
 
 // ---- auth ----
 const login = z.object({
@@ -26,7 +28,8 @@ const productCreate = z.object({
     unit_cost: money.optional(),
     unit_price: money.optional(),
     reorder_level: qtyNonNeg.optional(),
-    reorder_qty: qtyNonNeg.optional()
+    reorder_qty: qtyNonNeg.optional(),
+    carton_litres: cartonLitres
   })
 });
 
@@ -42,6 +45,7 @@ const productUpdate = z.object({
     unit_price: money.optional(),
     reorder_level: qtyNonNeg.optional(),
     reorder_qty: qtyNonNeg.optional(),
+    carton_litres: cartonLitres,
     is_active: z.boolean().optional()
   }).refine((b) => Object.keys(b).length > 0, { message: 'No fields to update' })
 });

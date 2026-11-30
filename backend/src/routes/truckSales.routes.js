@@ -28,7 +28,7 @@ router.get('/my-truck', requireRole(...ROLES), asyncHandler(async (req, res) => 
   const truck = await myTruck(req);
   if (!truck) return res.json({ data: { truck: null, stock: [] }, error: null });
   const stock = truck.cargo_warehouse_id ? (await pool.query(
-    `SELECT p.id AS product_id, p.sku, p.name, p.unit, p.unit_price::float AS unit_price, sl.quantity::float AS quantity
+    `SELECT p.id AS product_id, p.sku, p.name, p.unit, p.unit_price::float AS unit_price, p.carton_litres::float AS carton_litres, sl.quantity::float AS quantity
      FROM stock_levels sl JOIN products p ON p.id = sl.product_id WHERE sl.warehouse_id = $1 AND sl.quantity > 0 ORDER BY p.name`, [truck.cargo_warehouse_id])).rows : [];
   res.json({ data: { truck: { id: truck.id, plate_number: truck.plate_number, cargo_warehouse_id: truck.cargo_warehouse_id, driver_name: truck.driver_name, salesman_name: truck.salesman_name }, stock }, error: null });
 }));

@@ -18,7 +18,9 @@ test('the Storekeeper loads cartons of bottled water on a truck', async ({ page 
   await tab(page).click();
   await page.getByRole('button', { name: '+ Load cartons on a truck' }).click();
   const form = page.locator('form.stacked-form');
-  await form.locator('select').first().selectOption({ label: 'E2E-TRK' });
+  const truckSelect = form.locator('select').first();
+  // the option reads "E2E-TRK" or "E2E-TRK — <driver>" once the truck has a driver
+  await truckSelect.selectOption(await truckSelect.locator('option', { hasText: 'E2E-TRK' }).first().getAttribute('value'));
   const product = form.getByLabel('Product');
   const option = product.locator('option', { hasText: 'E2E Bottled Water 1.5L' }); // bottled water with stock in this store
   await expect(option).toHaveCount(1);
@@ -58,9 +60,9 @@ test('the Storekeeper sees what is left on the truck: loaded, sold and on it now
   await expect(card(page).getByLabel('Cartons left on truck E2E-TRK')).toHaveText(String(LOADED - SOLD));
   const table = page.getByRole('table', { name: 'Cartons of truck E2E-TRK' });
   await expect(table).toContainText('E2E Bottled Water 1.5L');
-  await expect(table.locator('tbody tr').first().locator('td').nth(1)).toHaveText(String(LOADED)); // loaded
-  await expect(table.locator('tbody tr').first().locator('td').nth(2)).toHaveText(String(SOLD)); // sold
-  await expect(table.locator('tbody tr').first().locator('td').nth(3)).toHaveText(String(LOADED - SOLD)); // on the truck now
+  await expect(table.locator('tbody tr').first().locator('td').nth(2)).toHaveText(String(LOADED)); // loaded (column 1 is L per carton)
+  await expect(table.locator('tbody tr').first().locator('td').nth(3)).toHaveText(String(SOLD)); // sold
+  await expect(table.locator('tbody tr').first().locator('td').nth(4)).toHaveText(String(LOADED - SOLD)); // on the truck now
 });
 
 test('a Data Entry Operator sees the truck but cannot load or receive it', async ({ page }) => {

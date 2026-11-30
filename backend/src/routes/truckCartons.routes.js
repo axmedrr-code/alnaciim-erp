@@ -48,29 +48,48 @@ async function cargoWarehouseFor(client, truck) {
 async function describeLoads(client, loads) {
   if (!loads.length) return [];
   const items = (await client.query(
-    `SELECT i.*, p.sku, p.name AS product_name, p.unit FROM truck_carton_load_items i JOIN products p ON p.id = i.product_id
+    `SELECT i.*, p.sku, p.name AS product_name, p.unit, p.carton_litres::float AS carton_litres FROM truck_carton_load_items i JOIN products p ON p.id = i.product_id
      WHERE i.load_id = ANY($1::int[]) ORDER BY p.name`, [loads.map((l) => l.id)])).rows;
+  // what is on each truck and what was sold from it since it was loaded: two queries for all the loads (never one per product)
+  const open = loads.filter((l) => l.status !== 'returned' && l.cargo_warehouse_id);
+  const stockMap = new Map(); const soldMap = new Map();
+  if (open.length) {
+    const stockRows = (await client.query(
+      'SELECT warehouse_id, product_id, quantity FROM stock_levels WHERE warehouse_id = ANY($1::int[]) AND product_id = ANY($2::int[])',
+      [open.map((l) => l.cargo_warehouse_id), [...new Set(items.map((i) => i.product_id))]])).rows;
+    for (const r of stockRows) stockMap.set(`${r.warehouse_id}:${r.product_id}`, r.quantity);
+    const soldRows = (await client.query(
+      `SELECT l.id AS load_id, m.product_id, COALESCE(SUM(m.quantity), 0) AS q
+       FROM truck_carton_loads l JOIN trucks t ON t.id = l.truck_id
+       JOIN stock_movements m ON m.warehouse_id = t.cargo_warehouse_id AND m.movement_type = 'OUT' AND m.reference_type = 'sales' AND m.created_at >= l.loaded_at
+       WHERE l.id = ANY($1::int[]) AND m.product_id = ANY($2::int[]) GROUP BY l.id, m.product_id`,
+      [open.map((l) => l.id), [...new Set(items.map((i) => i.product_id))]])).rows;
+    for (const r of soldRows) soldMap.set(`${r.load_id}:${r.product_id}`, r.q);
+  }
   const out = [];
   for (const l of loads) {
     const mine = items.filter((i) => i.load_id === l.id);
     const lines = [];
     for (const i of mine) {
       if (l.status === 'returned') {
-        lines.push({ product_id: i.product_id, sku: i.sku, product_name: i.product_name, unit: i.unit, loaded: num(i.quantity_loaded), sold: num(i.quantity_sold), on_truck: num(i.quantity_short), returned: num(i.quantity_returned), short: num(i.quantity_short) });
+        lines.push({ product_id: i.product_id, sku: i.sku, product_name: i.product_name, unit: i.unit, carton_litres: i.carton_litres, loaded: num(i.quantity_loaded), sold: num(i.quantity_sold), on_truck: num(i.quantity_short), returned: num(i.quantity_returned), short: num(i.quantity_short) });
         continue;
       }
-      const stock = (await client.query('SELECT COALESCE(quantity, 0) AS q FROM stock_levels WHERE product_id = $1 AND warehouse_id = $2', [i.product_id, l.cargo_warehouse_id])).rows[0];
-      const sold = (await client.query(
-        `SELECT COALESCE(SUM(quantity), 0) AS q FROM stock_movements WHERE warehouse_id = $1 AND product_id = $2 AND movement_type = 'OUT' AND reference_type = 'sales' AND created_at >= $3`,
-        [l.cargo_warehouse_id, i.product_id, l.loaded_at])).rows[0];
-      lines.push({ product_id: i.product_id, sku: i.sku, product_name: i.product_name, unit: i.unit, loaded: num(i.quantity_loaded), sold: num(sold.q), on_truck: num(stock && stock.q) });
+      const stock = stockMap.get(`${l.cargo_warehouse_id}:${i.product_id}`);
+      const sold = { q: soldMap.get(`${l.id}:${i.product_id}`) || 0 };
+      lines.push({ product_id: i.product_id, sku: i.sku, product_name: i.product_name, unit: i.unit, carton_litres: i.carton_litres, loaded: num(i.quantity_loaded), sold: num(sold.q), on_truck: num(stock) });
     }
-    out.push({ ...l, items: lines });
+    // the water on the truck, in liters, against what the truck can carry (only when the capacity is given in liters)
+    const litres = (key) => lines.reduce((n, i) => n + (i.carton_litres ? Number(i[key] || 0) * i.carton_litres : 0), 0);
+    const cap = l.capacity_unit && !/^lit/i.test(l.capacity_unit) ? null : (l.capacity ? Number(l.capacity) : null);
+    const onTruckLitres = Math.round(litres('on_truck') * 1000) / 1000;
+    const loadedLitres = Math.round(litres('loaded') * 1000) / 1000;
+    out.push({ ...l, items: lines, litres_loaded: loadedLitres, litres_on_truck: onTruckLitres, capacity_litres: cap, over_capacity: cap != null && onTruckLitres > cap, cartons_without_litres: lines.filter((i) => !i.carton_litres).length });
   }
   return out;
 }
 
-const LOAD_SELECT = `SELECT l.*, t.plate_number, t.truck_code, t.cargo_warehouse_id, sw.name AS source_warehouse_name, lu.full_name AS loaded_by_name, ru.full_name AS returned_by_name
+const LOAD_SELECT = `SELECT l.*, t.plate_number, t.truck_code, t.cargo_warehouse_id, t.capacity, t.capacity_unit, sw.name AS source_warehouse_name, lu.full_name AS loaded_by_name, ru.full_name AS returned_by_name
   FROM truck_carton_loads l JOIN trucks t ON t.id = l.truck_id JOIN warehouses sw ON sw.id = l.source_warehouse_id
   JOIN users lu ON lu.id = l.loaded_by LEFT JOIN users ru ON ru.id = l.returned_by`;
 
@@ -113,7 +132,7 @@ router.get('/loadable', requireRole(...LOAD_ROLES), asyncHandler(async (req, res
   if (!Number.isInteger(warehouseId) || warehouseId <= 0) throw new ApiError(400, 'source_warehouse_id is required');
   ownStore(req, warehouseId);
   const { rows } = await pool.query(
-    `SELECT p.id, p.sku, p.name, p.unit, sl.quantity::float AS stock FROM stock_levels sl
+    `SELECT p.id, p.sku, p.name, p.unit, p.carton_litres::float AS carton_litres, sl.quantity::float AS stock FROM stock_levels sl
      JOIN products p ON p.id = sl.product_id AND p.is_active JOIN categories c ON c.id = p.category_id AND c.name = $2
      WHERE sl.warehouse_id = $1 AND sl.quantity > 0 ORDER BY p.name`, [warehouseId, CARTON_CATEGORY]);
   res.json({ data: rows, error: null });
