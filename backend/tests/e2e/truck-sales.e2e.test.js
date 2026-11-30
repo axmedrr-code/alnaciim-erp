@@ -33,6 +33,15 @@ const { start } = require('./harness');
   r = await api('sales', 'PUT', `/trucks/${T3}`, { assigned_salesman_id: U.rep.id }); rep('A Sales Rep cannot ride on two trucks (409)', r.s === 409, `[${r.s}] ${r.e}`);
   r = await api('sales', 'PUT', `/trucks/${T3}`, { assigned_salesman_id: U.drv2.id }); rep('Only a Sales Rep can be the salesman of a truck (400)', r.s === 400, `[${r.s}] ${r.e}`);
   r = await api('cash', 'PUT', `/trucks/${T3}`, { assigned_salesman_id: U.rep2.id }); rep('A Cashier cannot assign a crew (403)', r.s === 403);
+  // the lists to choose the crew from: active drivers and salesmen, for everyone who may assign a truck (the users list is Admin only)
+  for (const who of ['sales', 'rsup', 'admin']) {
+    r = await api(who, 'GET', '/trucks/crew');
+    rep(`${who}: gets the active drivers and Sales Reps to choose from`, r.s === 200 && r.d.some((u) => u.id === U.drv.id && u.role_name === 'Driver') && r.d.some((u) => u.id === U.rep.id && u.role_name === 'Sales Rep') && r.d.every((u) => ['Driver', 'Sales Rep'].includes(u.role_name) && Object.keys(u).sort().join() === 'full_name,id,role_name'), `[${r.s}] ${r.e}`);
+  }
+  await q('update users set is_active = false where id = $1', [U.rep2.id]);
+  r = await api('sales', 'GET', '/trucks/crew'); rep('A deactivated Sales Rep is not offered', r.s === 200 && !r.d.some((u) => u.id === U.rep2.id));
+  await q('update users set is_active = true where id = $1', [U.rep2.id]);
+  for (const who of ['cash', 'drv']) { r = await api(who, 'GET', '/trucks/crew'); rep(`${who}: cannot read the crew list (403)`, r.s === 403, `[${r.s}]`); }
   r = await api('store', 'POST', '/truck-cartons', { truck_id: T1, source_warehouse_id: FGW, items: [{ product_id: BOT, quantity: 40 }] }); rep('The Storekeeper loads 40 cartons on truck 1', r.s === 201, `[${r.s}] ${r.e}`);
   const C1 = (await q('select cargo_warehouse_id from trucks where id=$1', [T1]))[0].cargo_warehouse_id;
   r = await api('store', 'POST', '/truck-cartons', { truck_id: T2, source_warehouse_id: FGW, items: [{ product_id: BOT, quantity: 10 }] }); rep('...and 10 on truck 2', r.s === 201);

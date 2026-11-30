@@ -51,6 +51,15 @@ router.get('/', asyncHandler(async (req, res) => {
   res.json({ data: rows, error: null });
 }));
 
+// The active people who can be put on a truck (drivers and salesmen), for the Assigned Driver / Assigned Salesman lists. The users list is for the
+// Admin only, so the managers who may assign a truck get this narrow list instead (name and role, nothing else).
+router.get('/crew', requireRole('Admin', ...MANAGER_ROLES), asyncHandler(async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT u.id, u.full_name, r.name AS role_name FROM users u JOIN roles r ON r.id = u.role_id
+     WHERE u.is_active AND r.name IN ('Driver', 'Sales Rep') ORDER BY u.full_name`);
+  res.json({ data: rows, error: null });
+}));
+
 router.post('/', requireRole('Admin'), validate(schemas.truckCreate), asyncHandler(async (req, res) => {
   const { plate_number, model, capacity, capacity_unit, assigned_driver_id, assigned_salesman_id } = req.body;
 
