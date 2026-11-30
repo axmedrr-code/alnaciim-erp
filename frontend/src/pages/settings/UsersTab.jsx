@@ -9,7 +9,11 @@ export default function UsersTab() {
   const { rows, reload } = useApi('/users');
   const { rows: roles } = useApi('/users/roles');
   const { rows: warehouses } = useApi('/warehouses');
-  const [form, setForm] = useState({ employee_code: '', full_name: '', email: '', password: '', role_id: '', department: '' });
+  const EMPTY = { employee_code: '', full_name: '', email: '', password: '', role_id: '', department: '', assigned_warehouse_id: '' };
+  const [form, setForm] = useState(EMPTY);
+  const [notice, setNotice] = useState(null);
+  // the stores a person can be assigned to: the ones in use (not the inactive ones, not the stock places of the trucks)
+  const stores = (warehouses || []).filter((w) => w.is_active && !/^TRK-/.test(w.code || '') && w.location !== 'On the truck');
   const [showForm, setShowForm] = useState(false);
   const [error, setError] = useState(null);
   const { user: me } = useAuth();
@@ -17,12 +21,29 @@ export default function UsersTab() {
   // Not offered for the Admin's own account (Change password in the user menu) or for other Admins; the API refuses both too.
   const canReset = (u) => Number(u.id) !== Number(me?.id) && u.role_name !== 'Admin';
 
+  const roleName = (id) => roles?.find((r) => String(r.id) === String(id))?.name;
+
+  async function changeWarehouse(u, value) {
+    setNotice(null); setError(null);
+    try {
+      await client.put(`/users/${u.id}`, { assigned_warehouse_id: value ? Number(value) : null });
+      setNotice(value ? `${u.full_name} is assigned to ${stores.find((w) => String(w.id) === String(value))?.name || 'the store'}. They must sign in again to see it.` : `${u.full_name} has no store assigned now.`);
+      reload();
+    } catch (err) {
+      setError(err.response?.data?.error || 'Could not change the assigned warehouse');
+    }
+  }
+
   async function handleSubmit(e) {
     e.preventDefault();
     setError(null);
+    if (roleName(form.role_id) === 'Storekeeper' && !form.assigned_warehouse_id) {
+      setError('A Storekeeper works with one store: choose the Assigned Warehouse.');
+      return;
+    }
     try {
-      await client.post('/users', { ...form, role_id: Number(form.role_id) });
-      setForm({ employee_code: '', full_name: '', email: '', password: '', role_id: '', department: '' });
+      await client.post('/users', { ...form, role_id: Number(form.role_id), assigned_warehouse_id: form.assigned_warehouse_id ? Number(form.assigned_warehouse_id) : undefined });
+      setForm(EMPTY);
       setShowForm(false);
       reload();
     } catch (err) {
@@ -50,10 +71,18 @@ export default function UsersTab() {
             </select>
           </label>
           <label>Department<input value={form.department} onChange={(e) => setForm({ ...form, department: e.target.value })} /></label>
+          <label>Assigned Warehouse{roleName(form.role_id) === 'Storekeeper' ? ' (required for a Storekeeper)' : ' (optional)'}
+            <select aria-label="Assigned Warehouse" value={form.assigned_warehouse_id} onChange={(e) => setForm({ ...form, assigned_warehouse_id: e.target.value })}>
+              <option value="">None</option>
+              {stores.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+            </select>
+          </label>
           <div><button className="btn" type="submit">Save User</button></div>
         </form>
       )}
 
+      {notice && <div className="success-box" role="status">{notice}</div>}
+      {!showForm && error && <div className="error-box">{error}</div>}
       <div className="card">
         <Table
           columns={[
@@ -62,7 +91,14 @@ export default function UsersTab() {
             { key: 'email', header: 'Email' },
             { key: 'role_name', header: 'Role' },
             { key: 'department', header: 'Department' },
-            { key: 'assigned_warehouse_name', header: 'Assigned Warehouse' },
+            { key: 'assigned_warehouse_name', header: 'Assigned Warehouse', searchText: (r) => r.assigned_warehouse_name || '', render: (r) => (r.is_active
+              ? (
+                <select aria-label={`Assigned warehouse of ${r.full_name}`} value={r.assigned_warehouse_id ? String(r.assigned_warehouse_id) : ''} onChange={(e) => changeWarehouse(r, e.target.value)} style={{ minWidth: 170 }}>
+                  <option value="">None</option>
+                  {stores.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+                  {r.assigned_warehouse_id && !stores.some((w) => w.id === r.assigned_warehouse_id) && <option value={r.assigned_warehouse_id}>{r.assigned_warehouse_name} (not in use)</option>}
+                </select>
+              ) : (r.assigned_warehouse_name || '—')) },
             { key: 'is_active', header: 'Active', render: (r) => (r.is_active ? 'Yes' : 'No') },
             { key: 'actions', header: '', render: (r) => (canReset(r)
               ? <button className="btn secondary small" onClick={() => setResetFor(r)} aria-label={`Reset password for ${r.email}`}>Reset password</button>

@@ -31,6 +31,11 @@ const { start } = require('./harness');
   r = await api('adm2', 'POST', '/users', { ...body(1), password: 'short' }); rep('A password shorter than 8 characters -> 400', r.s === 400);
   r = await api('adm2', 'POST', '/users', { ...body(1), role_id: 99999 }); rep('Unknown role -> 4xx (not a 500)', r.s >= 400 && r.s < 500, `[${r.s}]`);
   r = await api('adm2', 'POST', '/users', { ...body(1), assigned_warehouse_id: 99999999 }); rep('Unknown assigned warehouse -> 4xx', r.s >= 400 && r.s < 500, `[${r.s}]`);
+  // only a store that is in use can be assigned (not an inactive one, not the stock place of a truck)
+  const WOFF = (await q(`insert into warehouses (code, name, type, is_active) values ('TST-USR-OFF','E2E Users Closed Store','general', false) on conflict (code) do update set is_active=false returning id`))[0].id;
+  const WTRK = (await q(`insert into warehouses (code, name, type, location) values ('TRK-TST-USR','Truck TST-USR (cartons)','general','On the truck') on conflict (code) do update set is_active=true returning id`))[0].id;
+  r = await api('adm2', 'POST', '/users', { ...body(1), assigned_warehouse_id: WOFF }); rep('An inactive warehouse cannot be assigned (400)', r.s === 400 && /not in use/.test(r.e || ''), `[${r.s}] ${r.e}`);
+  r = await api('adm2', 'POST', '/users', { ...body(1), assigned_warehouse_id: WTRK }); rep('The stock place of a truck cannot be assigned (400)', r.s === 400 && /truck/.test(r.e || ''), `[${r.s}] ${r.e}`);
   const b1 = body(1, { role_id: R.store, department_id: dept, assigned_warehouse_id: W, phone: '+252600000000' }); const p1 = b1.password;
   r = await api('adm2', 'POST', '/users', b1); const N1 = r.d || {};
   rep('Admin creates a user: no password in the response, department and warehouse stored', r.s === 201 && N1.id > 0 && !('password_hash' in N1) && !JSON.stringify(N1).includes(p1) && N1.department_id === dept && N1.assigned_warehouse_id === W, `[${r.s}] ${r.e}`);
@@ -46,6 +51,15 @@ const { start } = require('./harness');
   rep('The new user can sign in; the token carries role and assigned warehouse', r.s === 200 && tok1 && r.d.user.role === 'Storekeeper' && r.d.user.assignedWarehouseId === W && !JSON.stringify(r.d).includes('password'), `[${r.s}] ${r.e}`);
   const asUser = (t, m, p, b) => raw(m, p, b, { Authorization: `Bearer ${t}` });
   r = await asUser(tok1, 'GET', '/auth/me'); rep('/auth/me returns the live role and warehouse', r.s === 200 && r.d.role === 'Storekeeper' && r.d.assignedWarehouseId === W);
+  // the list gives the warehouse id, and the Admin can change a store afterwards
+  r = await api('adm2', 'GET', '/users'); const inList = (r.d || []).find((u) => u.id === N1.id);
+  rep('The users list says which warehouse (id and name) and role (id) each user has', r.s === 200 && inList && inList.assigned_warehouse_id === W && inList.assigned_warehouse_name === 'E2E Users Store' && inList.role_id === R.store, `[${r.s}] ${JSON.stringify(inList)}`);
+  r = await api('adm2', 'PUT', `/users/${N1.id}`, { assigned_warehouse_id: WOFF }); rep('A user cannot be moved to an inactive warehouse (400)', r.s === 400 && /not in use/.test(r.e || ''), `[${r.s}] ${r.e}`);
+  r = await api('adm2', 'PUT', `/users/${N1.id}`, { assigned_warehouse_id: WTRK }); rep('...nor to the stock place of a truck (400)', r.s === 400, `[${r.s}] ${r.e}`);
+  r = await api('adm2', 'PUT', `/users/${N1.id}`, { assigned_warehouse_id: null }); rep('The Admin can take the store away from a user', r.s === 200 && r.d.assigned_warehouse_id === null, `[${r.s}] ${r.e}`);
+  r = await asUser(tok1, 'GET', '/auth/me'); rep('...and /auth/me shows it at once (no store)', r.s === 200 && !r.d.assignedWarehouseId, `[${r.s}] ${JSON.stringify(r.d)}`);
+  r = await api('adm2', 'PUT', `/users/${N1.id}`, { assigned_warehouse_id: W }); rep('...and give it back', r.s === 200 && r.d.assigned_warehouse_id === W, `[${r.s}] ${r.e}`);
+  r = await api('cash', 'PUT', `/users/${N1.id}`, { assigned_warehouse_id: W }); rep('Only the Admin can change a store (403)', r.s === 403, `[${r.s}]`);
   const wrong = await login(b1.email, 'definitely-wrong-password'); const unknown = await login(`nobody.${stamp}@alnaciim.test`, 'definitely-wrong-password');
   rep('Wrong password and unknown email give the same generic 401 (no account enumeration)', wrong.s === 401 && unknown.s === 401 && wrong.e === unknown.e, `${wrong.e} | ${unknown.e}`);
   r = await login(b1.email, ''); rep('An empty password -> 400', r.s === 400 || r.s === 401);
