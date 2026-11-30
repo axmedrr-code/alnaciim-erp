@@ -32,22 +32,33 @@ async function assertAssignableDriver(client, driverId, truckId) {
   if (other) throw new ApiError(409, `This driver is already assigned to truck ${other.plate_number}`);
 }
 
+async function assertAssignableSalesman(client, salesmanId, truckId) {
+  if (!salesmanId) return;
+  const d = (await client.query(`SELECT u.id, u.is_active, r.name AS role FROM users u JOIN roles r ON r.id = u.role_id WHERE u.id = $1`, [salesmanId])).rows[0];
+  if (!d) throw new ApiError(404, 'Salesman not found');
+  if (d.role !== 'Sales Rep') throw new ApiError(400, 'Only a user with the Sales Rep role can be assigned as the salesman of a truck');
+  if (!d.is_active) throw new ApiError(400, 'An inactive user cannot be assigned to a truck');
+  const other = (await client.query(`SELECT plate_number FROM trucks WHERE assigned_salesman_id = $1 AND archived_at IS NULL AND ($2::int IS NULL OR id <> $2)`, [salesmanId, truckId])).rows[0];
+  if (other) throw new ApiError(409, `This salesman is already assigned to truck ${other.plate_number}`);
+}
+
 router.get('/', asyncHandler(async (req, res) => {
   const { include_archived } = req.query;
   const where = include_archived ? '' : 'WHERE t.archived_at IS NULL';
   const { rows } = await pool.query(
-    `SELECT t.*, u.full_name AS driver_name FROM trucks t LEFT JOIN users u ON u.id = t.assigned_driver_id ${where} ORDER BY t.plate_number`
+    `SELECT t.*, u.full_name AS driver_name, s.full_name AS salesman_name FROM trucks t LEFT JOIN users u ON u.id = t.assigned_driver_id LEFT JOIN users s ON s.id = t.assigned_salesman_id ${where} ORDER BY t.plate_number`
   );
   res.json({ data: rows, error: null });
 }));
 
 router.post('/', requireRole('Admin'), validate(schemas.truckCreate), asyncHandler(async (req, res) => {
-  const { plate_number, model, capacity, capacity_unit, assigned_driver_id } = req.body;
+  const { plate_number, model, capacity, capacity_unit, assigned_driver_id, assigned_salesman_id } = req.body;
 
   const result = await withTransaction(async (client) => {
     const { rows: dupe } = await client.query('SELECT id FROM trucks WHERE plate_number = $1', [plate_number]);
     if (dupe[0]) throw new ApiError(409, `Plate Number ${plate_number} is already registered to another truck`);
     await assertAssignableDriver(client, assigned_driver_id, null);
+    await assertAssignableSalesman(client, assigned_salesman_id, null);
 
     // truck_code is a separate, permanent internal identifier (TRK-###) —
     // distinct from Plate Number, which can change — derived from the
@@ -59,8 +70,8 @@ router.post('/', requireRole('Admin'), validate(schemas.truckCreate), asyncHandl
     const truckCode = `TRK-${String(Number(seqRows[0].max_seq) + 1).padStart(3, '0')}`;
 
     const { rows } = await client.query(
-      `INSERT INTO trucks (plate_number, model, capacity, capacity_unit, assigned_driver_id, truck_code) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
-      [plate_number, model || null, capacity || null, capacity_unit || null, assigned_driver_id || null, truckCode]
+      `INSERT INTO trucks (plate_number, model, capacity, capacity_unit, assigned_driver_id, assigned_salesman_id, truck_code) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+      [plate_number, model || null, capacity || null, capacity_unit || null, assigned_driver_id || null, assigned_salesman_id || null, truckCode]
     );
     await logAudit(client, { userId: req.user.id, action: 'CREATE', entityType: 'truck', entityId: rows[0].id, newValue: rows[0] });
     return rows[0];
@@ -77,7 +88,7 @@ router.post('/', requireRole('Admin'), validate(schemas.truckCreate), asyncHandl
 // something this endpoint relies on.
 router.put('/:id', requireRole('Admin', ...MANAGER_ROLES), validate(schemas.truckUpdate), asyncHandler(async (req, res) => {
   const isAdmin = req.user.role === 'Admin';
-  const { plate_number, model, assigned_driver_id, status, notes, reason } = req.body;
+  const { plate_number, model, assigned_driver_id, assigned_salesman_id, status, notes, reason } = req.body;
 
   if (!isAdmin && (plate_number !== undefined || model !== undefined)) {
     throw new ApiError(403, 'Only Admin can change Plate Number or Model');
@@ -99,6 +110,7 @@ router.put('/:id', requireRole('Admin', ...MANAGER_ROLES), validate(schemas.truc
     }
     if (isAdmin && model !== undefined) { params.push(model || null); fields.push(`model = $${params.length}`); }
     if (assigned_driver_id !== undefined) { await assertAssignableDriver(client, assigned_driver_id, before.id); params.push(assigned_driver_id || null); fields.push(`assigned_driver_id = $${params.length}`); }
+    if (assigned_salesman_id !== undefined) { await assertAssignableSalesman(client, assigned_salesman_id, before.id); params.push(assigned_salesman_id || null); fields.push(`assigned_salesman_id = $${params.length}`); }
     if (status !== undefined) { params.push(status); fields.push(`status = $${params.length}`); }
     if (notes !== undefined) { params.push(notes || null); fields.push(`notes = $${params.length}`); }
 

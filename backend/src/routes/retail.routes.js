@@ -25,6 +25,7 @@ const { buildRetailCustomerSearch } = require('../services/retailCustomerSearch'
 const router = Router();
 
 const RECORD_SALE_ROLES = ['Admin', 'Sales Manager', 'Cashier'];
+const { CREW_ROLES, isCrew, requireCrewTruck } = require('../utils/crewTruck');
 
 // The only two departments this module ever touches — Bulk Water never
 // appears here. Adding a future retail department is a one-line addition.
@@ -132,14 +133,32 @@ router.get('/customers/search', requireRole(...PERM.RETAIL_OPS), asyncHandler(as
 // module's credit-order draft flow, since a retail sale is meant to be final
 // the moment it's rung up, like any POS).
 // ---------------------------------------------------------------------
-router.post('/sales', requireRole(...RECORD_SALE_ROLES), asyncHandler(async (req, res) => {
-  const { customer_id, department, warehouse_id, items, discount, tax, payment_type, cash_payment_method, notes } = req.body;
+router.post('/sales', requireRole(...RECORD_SALE_ROLES, ...CREW_ROLES), asyncHandler(async (req, res) => {
+  const { customer_id, department, warehouse_id, discount, tax, payment_type, cash_payment_method, notes } = req.body;
+  let { items } = req.body;
   if (!customer_id) throw new ApiError(400, 'customer_id is required');
   if (!warehouse_id) throw new ApiError(400, 'warehouse_id is required');
   if (!Array.isArray(items) || !items.length) throw new ApiError(400, 'At least one item is required');
   if (!['cash', 'credit'].includes(payment_type)) throw new ApiError(400, 'payment_type must be cash or credit');
   const dept = findDepartment(department);
   if (!dept) throw new ApiError(400, 'department must be bottled_water or ice');
+
+  // The crew of a truck (the Driver and the Sales Rep) sell only the cartons on their own truck, at the list price, without discount or tax.
+  const crewTruck = isCrew(req.user) ? await requireCrewTruck(req.user) : null;
+  if (crewTruck) {
+    if (dept.key !== 'bottled_water') throw new ApiError(400, 'Only bottled water cartons are sold from a truck');
+    if (!crewTruck.cargo_warehouse_id || Number(warehouse_id) !== Number(crewTruck.cargo_warehouse_id)) {
+      throw new ApiError(403, 'You can only sell the cartons on your own truck');
+    }
+    if (Number(discount || 0) !== 0 || Number(tax || 0) !== 0) throw new ApiError(400, 'A sale from a truck is at the list price: no discount or tax');
+    const { rows: prices } = await pool.query('SELECT id, name, unit_price FROM products WHERE id = ANY($1::int[])', [items.map((it) => Number(it.product_id)).filter(Number.isInteger)]);
+    items = items.map((it) => {
+      const p = prices.find((x) => x.id === Number(it.product_id));
+      if (!p) throw new ApiError(400, 'Unknown product');
+      if (!(Number(p.unit_price) > 0)) throw new ApiError(400, `${p.name} has no list price: ask the Sales Manager to set it`);
+      return { product_id: p.id, quantity: it.quantity, unit_price: Number(p.unit_price) }; // the price comes from the list, never from the phone
+    });
+  }
 
   const result = await withTransaction(async (client) => {
     const productIds = [...new Set(items.map((it) => Number(it.product_id)))];
@@ -170,8 +189,9 @@ router.post('/sales', requireRole(...RECORD_SALE_ROLES), asyncHandler(async (req
     // Retail has no dispatch stage — the sale is final the instant it's rung
     // up, for both cash and credit.
     const { rows: approvedRows } = await client.query(
-      `UPDATE sales_orders SET status = 'approved' WHERE id = $1 RETURNING *`,
-      [order.id]
+      `UPDATE sales_orders SET status = 'approved',
+              truck_id = COALESCE($2::int, (SELECT t.id FROM trucks t WHERE t.cargo_warehouse_id = $3::int LIMIT 1)) WHERE id = $1 RETURNING *`,
+      [order.id, crewTruck ? crewTruck.id : null, warehouse_id]
     );
     let finalOrder = approvedRows[0];
 

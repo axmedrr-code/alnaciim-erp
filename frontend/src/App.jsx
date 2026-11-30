@@ -17,6 +17,7 @@ const FinancePage = lazy(() => import('./pages/finance/FinancePage'));
 const ReportsPage = lazy(() => import('./pages/reports/ReportsPage'));
 const SettingsPage = lazy(() => import('./pages/settings/SettingsPage'));
 const DriverPage = lazy(() => import('./pages/driver/DriverPage'));
+const TruckSalesPage = lazy(() => import('./pages/driver/TruckSalesPage'));
 const RequisitionsPage = lazy(() => import('./pages/procurement/RequisitionsPage'));
 const OperationsDashboard = lazy(() => import('./pages/OperationsDashboard'));
 const LogisticsExceptionsPage = lazy(() => import('./pages/LogisticsExceptionsPage'));
@@ -25,6 +26,7 @@ const CollectionsPage = lazy(() => import('./pages/CollectionsPage'));
 
 function Home() {
   const { user } = useAuth();
+  if (user?.role === 'Sales Rep') return <Navigate to="/truck-sales" replace />;
   return user?.role === 'Driver' ? <Navigate to="/driver" replace /> : <Dashboard />;
 }
 
@@ -58,6 +60,7 @@ export default function App() {
               <Route path="reports" element={<RoleRoute path="/reports"><ReportsPage /></RoleRoute>} />
               <Route path="settings" element={<RoleRoute path="/settings"><SettingsPage /></RoleRoute>} />
               <Route path="driver" element={<RoleRoute path="/driver"><DriverPage /></RoleRoute>} />
+              <Route path="truck-sales" element={<RoleRoute path="/truck-sales"><TruckSalesPage /></RoleRoute>} />
               <Route path="*" element={<NotFound />} />
             </Route>
           </Routes>

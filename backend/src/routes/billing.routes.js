@@ -15,6 +15,7 @@ const { nextHno } = require('../services/hnoService');
 const { logAudit } = require('../services/auditService');
 const { postJournalEntry, getAccountByCode } = require('../services/accountingService');
 const { assertCashierPaymentDepartment } = require('../services/billingAccessPolicy');
+const { CREW_ROLES, isCrew, requireCrewTruck } = require('../utils/crewTruck');
 
 const router = Router();
 
@@ -457,7 +458,7 @@ router.get('/customers/search', requireRole(...PERM.BILLING_VIEW, 'Cashier'), as
   res.json({ data: withBreakdown, error: null });
 }));
 
-router.post('/payments', requireRole(...RECEIVE_PAYMENT_ROLES), asyncHandler(async (req, res) => {
+router.post('/payments', requireRole(...RECEIVE_PAYMENT_ROLES, ...CREW_ROLES), asyncHandler(async (req, res) => {
   const { customer_id, amount, method, reference_number, payment_date, bank_account_id, notes, department } = req.body;
   if (!customer_id) throw new ApiError(400, 'customer_id is required');
   const amt = Number(amount);
@@ -467,6 +468,15 @@ router.post('/payments', requireRole(...RECEIVE_PAYMENT_ROLES), asyncHandler(asy
   const dept = department && department !== 'all' ? findDepartment(department) : null;
   if (department && department !== 'all' && !dept) throw new ApiError(400, 'Unknown department');
   assertCashierPaymentDepartment(req.user, dept?.key);
+
+  // The crew of a truck (Driver, Sales Rep) collect only what customers owe for cartons sold from THEIR truck, in cash or mobile money.
+  const crewTruck = isCrew(req.user) ? await requireCrewTruck(req.user) : null;
+  if (crewTruck) {
+    if (!dept || dept.key !== 'bottled_water') throw new ApiError(400, 'A truck collection is for bottled water');
+    if (!['cash', 'mobile_money'].includes(method)) throw new ApiError(400, 'A truck collection is in cash or mobile money');
+    const { rows: sold } = await pool.query('SELECT 1 FROM sales_orders WHERE customer_id = $1 AND truck_id = $2 LIMIT 1', [customer_id, crewTruck.id]);
+    if (!sold.length) throw new ApiError(403, 'You can only collect from customers you sold to from your truck');
+  }
 
   const result = await withTransaction(async (client) => {
     // When a department is specified, FIFO only ever considers orders that
@@ -478,12 +488,14 @@ router.post('/payments', requireRole(...RECEIVE_PAYMENT_ROLES), asyncHandler(asy
                      JOIN categories cat ON cat.id = pr.category_id
                      WHERE soi.sales_order_id = so.id AND cat.name = ANY($2))`
       : '';
+    // a truck collection is applied only to the invoices of that truck
+    const truckFilterSql = crewTruck ? `AND so.truck_id = $${deptFilterParams.length + 2}` : '';
     const { rows: openOrders } = await client.query(
       `SELECT so.id, so.total_amount, ${BALANCE_SQL} AS balance
        FROM sales_orders so
-       WHERE so.customer_id = $1 AND so.status NOT IN ('pending','cancelled','reversed') ${deptFilterSql}
+       WHERE so.customer_id = $1 AND so.status NOT IN ('pending','cancelled','reversed') ${deptFilterSql} ${truckFilterSql}
        ORDER BY so.order_date ASC, so.id ASC FOR UPDATE`,
-      [customer_id, ...deptFilterParams]
+      [customer_id, ...deptFilterParams, ...(crewTruck ? [crewTruck.id] : [])]
     );
     const withBalance = openOrders.filter((o) => Number(o.balance) > 0);
     if (!withBalance.length) {
