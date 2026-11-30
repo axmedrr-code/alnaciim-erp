@@ -48,6 +48,31 @@ const { start } = require('./harness');
   r = await load('store', { items: [{ product_id: BOT, quantity: 10 }] }); rep('Loading again adds to the same open load (50)', r.s === 201 && r.d.id === L1.id && r.d.items[0].loaded === 50 && (await stock(BOT, FGW)) === 50 && (await stock(BOT, C1)) === 50);
   r = await api('admin', 'POST', '/truck-cartons', { truck_id: T1, source_warehouse_id: FGW2, items: [{ product_id: BOT, quantity: 1 }] }); rep('An open truck cannot be loaded from another store (409)', r.s === 409, `[${r.s}] ${r.e}`);
 
+  // ---------- ice on the same truck: its own load, its own list, its own return (bottled water stays untouched)
+  await api('admin', 'POST', '/inventory/movements', { product_id: ICE, warehouse_id: FGW, movement_type: 'IN', quantity: 100, reference_type: 'adjustment' });
+  const iceLoad = (who, body) => api(who, 'POST', '/truck-cartons', { kind: 'ice', truck_id: T1, source_warehouse_id: FGW, items: [{ product_id: ICE, quantity: 30 }], ...body });
+  r = await iceLoad('store', { kind: 'steam' }); rep('An unknown kind is refused (400)', r.s === 400, `[${r.s}] ${r.e}`);
+  r = await iceLoad('store', { items: [{ product_id: BOT, quantity: 5 }] }); rep('Only ice can be loaded as ice (400)', r.s === 400 && /Ice Products/.test(r.e || ''), `[${r.s}] ${r.e}`);
+  for (const who of ['cash', 'drv', 'fin']) { r = await iceLoad(who); rep(`${who}: cannot load ice on a truck (403)`, r.s === 403, `[${r.s}]`); }
+  r = await api('store', 'GET', `/truck-cartons/loadable?kind=ice&source_warehouse_id=${FGW}`); rep('The Storekeeper sees the ice of the store to choose from (not the bottled water)', r.s === 200 && r.d.some((p) => p.id === ICE) && !r.d.some((p) => p.id === BOT), `[${r.s}]`);
+  r = await iceLoad('store'); const IL = r.d || {};
+  rep('The Storekeeper loads 30 of ice on truck 1, which already carries bottled water', r.s === 201 && IL.kind === 'ice' && IL.status === 'loaded' && IL.items[0].loaded === 30 && IL.id !== L1.id, `[${r.s}] ${r.e}`);
+  rep('The store gave 30 ice to the stock place of the truck', (await stock(ICE, FGW)) === 70 && (await stock(ICE, C1)) === 30);
+  r = await iceLoad('store', { items: [{ product_id: ICE, quantity: 10 }] }); rep('Loading ice again adds to the open ice load (40)', r.s === 201 && r.d.id === IL.id && r.d.items[0].loaded === 40 && (await stock(ICE, C1)) === 40);
+  let iceList = await listOf('store', '?kind=ice'); let bottleList = await listOf('store');
+  rep('The ice list shows only the ice load, and the bottled water list only the bottled water load', iceList.some((x) => x.id === IL.id) && !iceList.some((x) => x.id === L1.id) && bottleList.some((x) => x.id === L1.id) && !bottleList.some((x) => x.id === IL.id));
+  r = await api('cash', 'POST', '/retail/sales', { customer_id: CU, department: 'ice', warehouse_id: C1, payment_type: 'cash', items: [{ product_id: ICE, quantity: 6, unit_price: 20 }] });
+  rep('6 ice are sold from the truck on the Retail screen (as before)', r.s === 201, `[${r.s}] ${r.e}`);
+  iceList = await listOf('store', '?kind=ice');
+  rep('The ice load shows loaded 40, sold 6, on the truck 34', iceList.find((x) => x.id === IL.id).items[0].sold === 6 && iceList.find((x) => x.id === IL.id).items[0].on_truck === 34);
+  rep('Bottled water on the truck is untouched (50)', (await stock(BOT, C1)) === 50 && (await listOf('store')).find((x) => x.id === L1.id).items[0].on_truck === 50);
+  r = await api('store', 'POST', `/truck-cartons/${IL.id}/return`, { items: [{ product_id: ICE, counted_quantity: 30 }] });
+  rep('The truck is received back for ice: 30 counted of 34, 4 missing, reported to Logistics as ice', r.s === 200 && (await stock(ICE, FGW)) === 90 && (await stock(ICE, C1)) === 4, `[${r.s}] ${r.e} store=${await stock(ICE, FGW)}`);
+  rep('...the shortage says ice, not cartons', Number((await q(`select count(*) n from exceptions where type='shortage' and truck_id=$1 and description like 'Ice missing when truck%'`, [T1]))[0].n) === 1);
+  r = await api('store', 'GET', '/truck-cartons/unresolved?kind=ice'); rep('The 4 ice not found stay counted on the truck (ice list)', r.s === 200 && r.d.some((u) => u.truck_id === T1 && u.product_id === ICE && u.quantity === 4), `[${r.s}] ${JSON.stringify(r.d)}`);
+  r = await api('store', 'GET', '/truck-cartons/unresolved'); rep('...and are not shown as missing cartons', r.s === 200 && !r.d.some((u) => u.product_id === ICE));
+  rep('The bottled water load is still open after the ice came back', (await listOf('store')).some((x) => x.id === L1.id && x.status === 'loaded'));
+
   // a truck whose capacity is in liters is a tanker: cartons are not loaded on it
   const TTANK = await mkT('T');
   await q(`update trucks set capacity = 5000, capacity_unit = 'liters' where id = $1`, [TTANK]);
@@ -95,7 +120,7 @@ const { start } = require('./harness');
   rep('The 38 cartons are back in the store (88) and the truck is empty', (await stock(BOT, FGW)) === 88 && (await stock(BOT, C1)) === 0);
   r = await back('store', L1.id, 38); rep('A truck cannot be received twice (409)', r.s === 409);
   rep('The returned load leaves the open list and shows under returned', !(await listOf('store')).some((x) => x.id === L1.id) && (await listOf('store', '?status=returned')).some((x) => x.id === L1.id));
-  rep('No shortage was reported', Number((await q(`select count(*) n from exceptions where truck_id=$1 and type='shortage'`, [T1]))[0].n) === 0);
+  rep('No shortage of cartons was reported', Number((await q(`select count(*) n from exceptions where truck_id=$1 and type='shortage' and description like 'Cartons missing%'`, [T1]))[0].n) === 0);
 
   // ---------- a shortage: cartons are missing when the truck is back
   r = await api('store', 'POST', '/truck-cartons', { truck_id: T2, source_warehouse_id: FGW, items: [{ product_id: BOT, quantity: 20 }] }); const L2 = r.d || {};

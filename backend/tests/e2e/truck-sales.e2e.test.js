@@ -63,8 +63,11 @@ const { start } = require('./harness');
     r = await api('rep', 'GET', `/truck-sales/customers?q=${encodeURIComponent(qs)}`); rep(`The salesman finds a customer by phone number (${label})`, r.s === 200 && r.d.some((c) => c.id === CU), `[${r.s}] ${JSON.stringify(r.d)}`);
   }
   // the stored number is "+252 90-123 4567": "34" is not written together in it (the digits are, once spaces are ignored), "234" likewise
-  r = await api('rep', 'GET', '/truck-sales/customers?q=34'); rep('Two digits are too few to match a phone ignoring its spaces', r.s === 200 && !r.d.some((c) => c.id === CU));
-  r = await api('rep', 'GET', '/truck-sales/customers?q=234'); rep('Three digits are enough', r.s === 200 && r.d.some((c) => c.id === CU));
+  // digits that are in the number only once the spaces and dashes are ignored, and not in the name of the customer (its random number could hold them)
+  const cname = (await nameOf(CU)).toLowerCase();
+  const two = ['34', '29', '01'].find((x) => !cname.includes(x)), three = ['234', '529', '901'].find((x) => !cname.includes(x));
+  r = await api('rep', 'GET', `/truck-sales/customers?q=${two}`); rep('Two digits are too few to match a phone ignoring its spaces', r.s === 200 && !r.d.some((c) => c.id === CU));
+  r = await api('rep', 'GET', `/truck-sales/customers?q=${three}`); rep('Three digits are enough', r.s === 200 && r.d.some((c) => c.id === CU));
   r = await api('drv', 'GET', `/truck-sales/customers?q=${encodeURIComponent((await nameOf(CU)).slice(0, 20))}`); rep('The driver does not find the salesman\'s customer by name (each user sees only his own)', r.s === 200 && !r.d.some((c) => c.id === CU), `[${r.s}]`);
   r = await api('drv', 'GET', '/truck-sales/customers?q=901234567'); rep('...nor by phone number', r.s === 200 && !r.d.some((c) => c.id === CU));
   r = await api('rep', 'GET', `/truck-sales/customers?q=${encodeURIComponent((await nameOf(CU2)).slice(0, 20))}`); rep('A customer nobody owns is not found (he registers one, or the Sales Manager gives him one)', r.s === 200 && !r.d.some((c) => c.id === CU2));

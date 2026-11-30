@@ -5,8 +5,8 @@ import TruckCartonsTab from './sales/TruckCartonsTab';
 // Warehouse and Data Entry staff work with tanker loading here without needing the Sales & Distribution console:
 // the Storekeeper opens a Route Session (Load Tanker) and the Data Entry Operator closes it (Reconcile / Complete).
 // What each person can do is decided inside TruckLoadsTab by role, and enforced again by the API.
-// The second tab is the bottled water on the trucks: loading cartons, and receiving back what is left.
-const TABS = [['tanker', 'Tanker (liters)'], ['cartons', 'Truck cartons (bottled water)']];
+// The second tab is the bottled water on the trucks: loading cartons, and receiving back what is left. The third is the same for ice.
+const TABS = [['tanker', 'Tanker (liters)'], ['cartons', 'Truck cartons (bottled water)'], ['ice', 'Ice']];
 
 export default function TankerLoadingPage() {
   const [tab, setTab] = useState('tanker');
@@ -25,7 +25,7 @@ export default function TankerLoadingPage() {
           </p>
           <TruckLoadsTab />
         </>
-      ) : <TruckCartonsTab />}
+      ) : tab === 'ice' ? <TruckCartonsTab kind="ice" /> : <TruckCartonsTab />}
     </div>
   );
 }
