@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Plus, X, CheckCircle2, AlertCircle, Eye } from 'lucide-react';
 import { useApi } from '../../components/useApi';
 import Table from '../../components/Table';
@@ -26,6 +26,20 @@ function BomDetail({ bomId, onClose }) {
   );
 }
 
+// under a material row: what is in stock, and whether it covers at least one unit
+function StockNote({ item, haveStock, have, unit }) {
+  if (!haveStock || !item.raw_material_product_id) return null;
+  const per = Number(item.quantity_per_unit);
+  const units = per > 0 ? Math.floor(have / per) : null;
+  const bad = per > 0 && units < 1;
+  return (
+    <div className={bad ? 'error-text' : 'muted'} style={{ fontSize: 12, marginTop: 3, color: bad ? 'var(--danger, #b91c1c)' : undefined }} aria-label="Stock of this material">
+      In stock: {have.toLocaleString()} {unit}
+      {units != null && (bad ? ` — short: not enough for one unit (needs ${per.toLocaleString()})` : ` — enough for ${units.toLocaleString()} unit(s)`)}
+    </div>
+  );
+}
+
 export default function BomTab() {
   const { user } = useAuth();
   const canEdit = ['Admin', 'Production Manager'].includes(user?.role);
@@ -39,6 +53,21 @@ export default function BomTab() {
   const [error, setError] = useState(null);
   const [success, setSuccess] = useState(null);
   const [viewingId, setViewingId] = useState(null);
+  // what is in the stores now, so the recipe can be checked against it while it is being made (not needed to save it)
+  const { rows: stockRows } = useApi(showForm ? '/inventory/stock-levels' : null, [showForm]);
+  const onHand = useMemo(() => {
+    const m = new Map();
+    for (const r of stockRows || []) m.set(Number(r.product_id), (m.get(Number(r.product_id)) || 0) + Number(r.quantity || 0));
+    return m;
+  }, [stockRows]);
+  const unitOf = (id) => rawMaterials?.find((p) => String(p.id) === String(id))?.unit || '';
+  const nameOf = (id) => rawMaterials?.find((p) => String(p.id) === String(id))?.name || '';
+  const haveStock = stockRows != null;
+  const stockOf = (id) => onHand.get(Number(id)) || 0;
+  // for each chosen material with a quantity: how many units of the finished good the stock covers
+  const checks = items.filter((it) => it.raw_material_product_id && Number(it.quantity_per_unit) > 0).map((it) => ({ id: it.raw_material_product_id, name: nameOf(it.raw_material_product_id), unit: unitOf(it.raw_material_product_id), per: Number(it.quantity_per_unit), have: stockOf(it.raw_material_product_id), units: Math.floor(stockOf(it.raw_material_product_id) / Number(it.quantity_per_unit)) }));
+  const canMake = checks.length ? Math.min(...checks.map((c) => c.units)) : null;
+  const short = checks.filter((c) => c.units < 1);
 
   function updateItem(i, field, value) {
     setItems((prev) => prev.map((it, idx) => (idx === i ? { ...it, [field]: value } : it)));
@@ -94,14 +123,24 @@ export default function BomTab() {
           <div className="form-section">
             <div className="form-section__title">Materials per Unit</div>
             {items.map((it, i) => (
-              <div key={i} style={{ display: 'flex', gap: 10, marginBottom: 10 }}>
+              <div key={i} style={{ marginBottom: 10 }}>
+              <div style={{ display: 'flex', gap: 10 }}>
                 <select required value={it.raw_material_product_id} onChange={(e) => updateItem(i, 'raw_material_product_id', e.target.value)} style={{ flex: 2 }}>
                   <option value="">Raw material…</option>
-                  {rawMaterials?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                  {rawMaterials?.map((p) => <option key={p.id} value={p.id}>{p.name}{haveStock ? ` — in stock: ${stockOf(p.id).toLocaleString()} ${p.unit || ''}` : ''}</option>)}
                 </select>
                 <input required type="number" step="0.0001" placeholder="Qty per unit" value={it.quantity_per_unit} onChange={(e) => updateItem(i, 'quantity_per_unit', e.target.value)} style={{ flex: 1 }} />
               </div>
+              <StockNote item={it} haveStock={haveStock} have={stockOf(it.raw_material_product_id)} unit={unitOf(it.raw_material_product_id)} />
+              </div>
             ))}
+            {haveStock && checks.length > 0 && (
+              <div className={short.length ? 'warning-box' : 'muted'} role="status" aria-label="Stock check" style={{ margin: '8px 0' }}>
+                {short.length > 0
+                  ? <>Not enough stock to make even one unit: {short.map((c, k) => <span key={c.id}>{k ? '; ' : ''}<strong>{c.name}</strong> (in stock {c.have.toLocaleString()} {c.unit}, one unit needs {c.per.toLocaleString()})</span>)}. You can still save the BOM.</>
+                  : <>With the stock in the stores now you can make <strong>{canMake.toLocaleString()}</strong> unit(s){checks.length > 1 ? <>, limited by <strong>{checks.find((c) => c.units === canMake).name}</strong></> : null}.</>}
+              </div>
+            )}
             <button type="button" className="secondary" onClick={() => setItems((p) => [...p, { raw_material_product_id: '', quantity_per_unit: '' }])}><Plus size={13} /> Add Material</button>
           </div>
           <div className="form-actions">
