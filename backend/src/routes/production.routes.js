@@ -278,10 +278,37 @@ router.get('/batches/:id/materials', requireRole(...PERM.PRODUCTION_VIEW), async
   const batch = (await pool.query('SELECT id FROM production_batches WHERE id = $1', [id])).rows[0];
   if (!batch) throw new ApiError(404, 'Batch not found');
   const { rows } = await pool.query(
-    `SELECT pbm.product_id, p.name AS product_name, p.unit, pbm.quantity_used, w.name AS warehouse_name
+    `SELECT pbm.product_id, p.name AS product_name, p.unit, pbm.quantity_used, pbm.standard_qty, pbm.wasted_qty,
+            pbm.wastage_stage, pbm.wastage_reason, w.name AS warehouse_name
      FROM production_batch_materials pbm JOIN products p ON p.id = pbm.product_id LEFT JOIN warehouses w ON w.id = pbm.warehouse_id
      WHERE pbm.batch_id = $1 ORDER BY p.name`, [id]);
   res.json({ data: rows, error: null });
+}));
+
+// Raw-material loss per material over a period: what the BOM needed for the output, what was lost on top, and the loss %.
+// Only completions that recorded a standard quantity (044+) are counted, so older batches don't show as 0% loss.
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+router.get('/material-wastage', requireRole(...PERM.PRODUCTION_VIEW), asyncHandler(async (req, res) => {
+  const from = DATE_RE.test(req.query.from || '') ? req.query.from : null;
+  const to = DATE_RE.test(req.query.to || '') ? req.query.to : null;
+  const where = `pbm.standard_qty IS NOT NULL AND pb.status = 'completed'
+    AND ($1::date IS NULL OR pb.end_time >= $1::date) AND ($2::date IS NULL OR pb.end_time < $2::date + 1)`;
+  const materials = (await pool.query(
+    `SELECT pbm.product_id, p.name AS product_name, p.unit, COUNT(DISTINCT pb.id)::int AS batches,
+            SUM(pbm.standard_qty) AS standard_qty, SUM(pbm.wasted_qty) AS wasted_qty, SUM(pbm.quantity_used) AS used_qty,
+            ROUND(100 * SUM(pbm.wasted_qty) / NULLIF(SUM(pbm.quantity_used), 0), 2) AS wasted_pct
+     FROM production_batch_materials pbm JOIN production_batches pb ON pb.id = pbm.batch_id JOIN products p ON p.id = pbm.product_id
+     WHERE ${where} GROUP BY pbm.product_id, p.name, p.unit ORDER BY wasted_pct DESC NULLS LAST, p.name`, [from, to])).rows;
+  const stages = (await pool.query(
+    `SELECT COALESCE(pbm.wastage_stage, 'unspecified') AS stage, pbm.product_id, p.name AS product_name, p.unit, SUM(pbm.wasted_qty) AS wasted_qty
+     FROM production_batch_materials pbm JOIN production_batches pb ON pb.id = pbm.batch_id JOIN products p ON p.id = pbm.product_id
+     WHERE ${where} AND pbm.wasted_qty > 0 GROUP BY 1, pbm.product_id, p.name, p.unit ORDER BY 1, p.name`, [from, to])).rows;
+  const batches = (await pool.query(
+    `SELECT pb.id AS batch_id, pb.batch_number, pb.end_time, pbm.product_id, p.name AS product_name, p.unit,
+            pbm.standard_qty, pbm.wasted_qty, pbm.wastage_stage, pbm.wastage_reason
+     FROM production_batch_materials pbm JOIN production_batches pb ON pb.id = pbm.batch_id JOIN products p ON p.id = pbm.product_id
+     WHERE ${where} AND pbm.wasted_qty > 0 ORDER BY pb.end_time DESC, pb.id DESC, p.name LIMIT 500`, [from, to])).rows;
+  res.json({ data: { from, to, materials, stages, batches }, error: null });
 }));
 
 router.post('/batches', requireRole('Admin', 'Production Manager'), validate(schemas.batchCreate), asyncHandler(async (req, res) => {
@@ -360,7 +387,7 @@ router.put('/batches/:id/start', requireRole('Admin', 'Production Manager'), asy
 // consumption is auto-calculated from the product's bill of materials (quantity_per_unit ×
 // (actual_qty + wastage_qty), since wasted units still consumed raw material).
 router.put('/batches/:id/complete', requireRole('Admin', 'Production Manager'), validate(schemas.batchComplete), asyncHandler(async (req, res) => {
-  const { actual_qty, wastage_qty, wastage_notes, variance_notes, materials, materials_warehouse_id, qc_status } = req.body;
+  const { actual_qty, wastage_qty, wastage_notes, variance_notes, materials, materials_warehouse_id, material_wastage, qc_status } = req.body;
 
   const result = await withTransaction(async (client) => {
     const { rows: batchRows } = await client.query('SELECT * FROM production_batches WHERE id = $1 FOR UPDATE', [req.params.id]);
@@ -391,12 +418,32 @@ router.put('/batches/:id/complete', requireRole('Admin', 'Production Manager'), 
       if (bomRows.length) {
         if (!materials_warehouse_id) throw new ApiError(400, 'materials_warehouse_id is required to auto-consume from this product\'s bill of materials');
         const totalUnits = Number(actual_qty) + Number(wastage_qty || 0);
-        resolvedMaterials = bomRows.map((bi) => ({
-          product_id: bi.raw_material_product_id,
-          quantity_used: Number(bi.quantity_per_unit) * totalUnits,
-          warehouse_id: materials_warehouse_id
-        }));
+        const extra = new Map();
+        for (const w of material_wastage || []) {
+          if (extra.has(w.product_id)) throw new ApiError(400, 'Each material can be listed only once in material wastage');
+          if (!bomRows.some((bi) => Number(bi.raw_material_product_id) === w.product_id))
+            throw new ApiError(400, 'Material wastage can only be recorded for materials in this product\'s bill of materials');
+          if (Number(w.wasted_qty) > 0 && !(w.reason || '').trim() && !w.stage)
+            throw new ApiError(400, 'Give a stage or a reason for every material that was lost');
+          extra.set(w.product_id, w);
+        }
+        resolvedMaterials = bomRows.map((bi) => {
+          const standard = Number(bi.quantity_per_unit) * totalUnits;
+          const w = extra.get(Number(bi.raw_material_product_id));
+          const wasted = w ? Number(w.wasted_qty) : 0;
+          return {
+            product_id: bi.raw_material_product_id,
+            quantity_used: standard + wasted,
+            standard_qty: standard,
+            wasted_qty: wasted,
+            wastage_stage: wasted > 0 ? (w.stage || null) : null,
+            wastage_reason: wasted > 0 ? ((w.reason || '').trim() || null) : null,
+            warehouse_id: materials_warehouse_id
+          };
+        });
       }
+    } else if (material_wastage?.length) {
+      throw new ApiError(400, 'Per-material wastage is recorded only when materials come from the bill of materials');
     }
 
     if (!resolvedMaterials?.length) {
@@ -408,13 +455,14 @@ router.put('/batches/:id/complete', requireRole('Admin', 'Production Manager'), 
       const materialsWarehouse = (await client.query("SELECT id FROM warehouses WHERE id=$1 AND type='raw_material' AND is_active=true", [m.warehouse_id])).rows[0];
       if (!rawMaterial || !materialsWarehouse) throw new ApiError(400, 'Production consumption must reference active raw-material products and raw-material warehouses');
       await client.query(
-        `INSERT INTO production_batch_materials (batch_id, product_id, quantity_used, warehouse_id) VALUES ($1,$2,$3,$4)`,
-        [batch.id, m.product_id, m.quantity_used, m.warehouse_id]
+        `INSERT INTO production_batch_materials (batch_id, product_id, quantity_used, warehouse_id, standard_qty, wasted_qty, wastage_stage, wastage_reason)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+        [batch.id, m.product_id, m.quantity_used, m.warehouse_id, m.standard_qty ?? null, m.wasted_qty || 0, m.wastage_stage || null, m.wastage_reason || null]
       );
       await postStockMovement(client, {
         productId: m.product_id, warehouseId: m.warehouse_id, movementType: 'OUT', quantity: m.quantity_used,
         referenceType: 'production', referenceId: batch.id, performedBy: req.user.id,
-        notes: `Consumed in ${batch.batch_number}`
+        notes: m.wasted_qty > 0 ? `Consumed in ${batch.batch_number} (incl. ${m.wasted_qty} wasted)` : `Consumed in ${batch.batch_number}`
       });
     }
 

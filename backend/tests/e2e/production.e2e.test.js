@@ -115,6 +115,44 @@ const { start } = require('./harness');
   r = await api('pm1', 'POST', `/production/batches/${A.id}/reverse`, { reason: 'Customer recall' });
   rep('Reversing approved batch A removes 90 finished units and returns 200 raw (FG 0, RM 993)', r.s === 200 && (await stock(FG, FGW)) === 0 && (await stock(RM, RMW)) === 993, `[${r.s}] FG=${await stock(FG, FGW)} RM=${await stock(RM, RMW)}`);
 
+  // ---------- per-material wastage (e.g. preforms burst at blowing, labels torn at labeling) on top of the BOM need
+  const FG3 = await mkProd('PFG3', 'finished_good'), PRE = await mkProd('PPRE', 'raw_material'), LAB = await mkProd('PLAB', 'raw_material');
+  for (const pid of [PRE, LAB]) await api('admin', 'POST', '/inventory/movements', { product_id: pid, warehouse_id: RMW, movement_type: 'IN', quantity: 500, reference_type: 'purchase' });
+  r = await api('pm1', 'POST', '/production/bom', { product_id: FG3, name: 'E2E BOM 24-pack', items: [{ raw_material_product_id: PRE, quantity_per_unit: 24 }, { raw_material_product_id: LAB, quantity_per_unit: 24 }] });
+  rep('BOM for a 24-pack: 24 preforms + 24 labels per box', r.s === 201, `[${r.s}] ${r.e}`);
+  r = await mkBatch('H', { product_id: FG3 }); const H = r.d; await api('pm1', 'PUT', `/production/batches/${H.id}/start`);
+  const base = { actual_qty: 10, qc_status: 'passed', materials_warehouse_id: RMW };
+  r = await complete('pm1', H.id, { ...base, material_wastage: [{ product_id: RM, wasted_qty: 3, stage: 'blow' }] }); rep('Wastage for a material not in the BOM -> 400', r.s === 400);
+  r = await complete('pm1', H.id, { ...base, material_wastage: [{ product_id: PRE, wasted_qty: 3 }] }); rep('Lost material needs a stage or a reason -> 400', r.s === 400);
+  r = await complete('pm1', H.id, { ...base, material_wastage: [{ product_id: PRE, wasted_qty: -3, stage: 'blow' }] }); rep('Negative material wastage -> 400', r.s === 400);
+  r = await complete('pm1', H.id, { ...base, material_wastage: [{ product_id: PRE, wasted_qty: 1, stage: 'blow' }, { product_id: PRE, wasted_qty: 2, stage: 'blow' }] }); rep('The same material twice -> 400', r.s === 400);
+  r = await complete('pm1', H.id, { ...base, material_wastage: [{ product_id: PRE, wasted_qty: 1, stage: 'shredder' }] }); rep('Unknown stage -> 400', r.s === 400);
+  rep('Refused completions changed nothing (500 / 500, batch still in progress)', (await stock(PRE, RMW)) === 500 && (await stock(LAB, RMW)) === 500 && (await q('select status from production_batches where id=$1', [H.id]))[0].status === 'in_progress');
+  r = await complete('pm1', H.id, { ...base, wastage_qty: 1, wastage_notes: 'one box crushed',
+    material_wastage: [{ product_id: PRE, wasted_qty: 20, stage: 'blow', reason: 'burst in the blow mould' }, { product_id: LAB, wasted_qty: 30, stage: 'labeling', reason: ' torn on the applicator ' }] });
+  rep('Batch H completed with per-material wastage', r.s === 200 && r.d.status === 'completed', `[${r.s}] ${r.e}`);
+  rep('Stock out = BOM x (10 good + 1 wasted box) + material lost: preforms 264+20, labels 264+30', (await stock(PRE, RMW)) === 500 - 284 && (await stock(LAB, RMW)) === 500 - 294, `PRE=${await stock(PRE, RMW)} LAB=${await stock(LAB, RMW)}`);
+  r = await api('pm2', 'GET', `/production/batches/${H.id}/materials`); const hm = Object.fromEntries((r.d || []).map((m) => [m.product_id, m]));
+  rep('Batch materials show standard, wasted, stage and trimmed reason per material', r.s === 200 && Number(hm[PRE]?.standard_qty) === 264 && Number(hm[PRE]?.wasted_qty) === 20 && Number(hm[PRE]?.quantity_used) === 284
+    && hm[PRE]?.wastage_stage === 'blow' && hm[LAB]?.wastage_stage === 'labeling' && hm[LAB]?.wastage_reason === 'torn on the applicator', JSON.stringify(r.d));
+  const mv = await q(`select notes from stock_movements where reference_type='production' and reference_id=$1 and product_id=$2`, [H.id, PRE]);
+  rep('The stock movement says how much of it was wasted', mv.some((m) => /incl\. 20 wasted/.test(m.notes)), JSON.stringify(mv));
+  r = await api('opm', 'GET', '/production/material-wastage');
+  const wp = (r.d?.materials || []).find((m) => m.product_id === PRE), wl = (r.d?.materials || []).find((m) => m.product_id === LAB);
+  rep('Material wastage report: preforms 20 of 284 lost (7.04%), labels 30 of 294 (10.2%)', r.s === 200 && Number(wp?.wasted_qty) === 20 && Number(wp?.wasted_pct) === 7.04 && Number(wl?.wasted_pct) === 10.2, JSON.stringify([wp, wl]));
+  rep('Report breaks loss down by stage and lists the batch', (r.d?.stages || []).some((x) => x.stage === 'labeling' && x.product_id === LAB && Number(x.wasted_qty) === 30)
+    && (r.d?.batches || []).some((b) => b.batch_id === H.id && b.product_id === PRE && b.wastage_reason === 'burst in the blow mould'));
+  r = await api('opm', 'GET', '/production/material-wastage?from=2001-01-01&to=2001-01-31'); rep('Report date filter excludes other periods', r.s === 200 && !(r.d.materials || []).some((m) => m.product_id === PRE));
+  r = await api('cash', 'GET', '/production/material-wastage'); rep('Cashier cannot read the material wastage report (403)', r.s === 403);
+  const oldA = await q('select standard_qty, wasted_qty from production_batch_materials where batch_id=$1', [A.id]);
+  rep('A batch with no material lost records wasted 0 and standard = the BOM need (200)', Number(oldA[0].wasted_qty) === 0 && Number(oldA[0].standard_qty) === 200);
+  r = await mkBatch('I', { product_id: FG2 }); const I = r.d; await api('pm1', 'PUT', `/production/batches/${I.id}/start`);
+  r = await complete('pm1', I.id, { actual_qty: 1, qc_status: 'passed', materials: [{ product_id: RM, quantity_used: 1, warehouse_id: RMW }], material_wastage: [{ product_id: RM, wasted_qty: 1, stage: 'blow' }] });
+  rep('Per-material wastage with explicit materials (no BOM) -> 400', r.s === 400);
+  await api('pm2', 'POST', `/production/batches/${H.id}/output-decision`, { decision: 'reject', reason: 'test: reject then reverse' });
+  r = await api('pm1', 'POST', `/production/batches/${H.id}/reverse`, { reason: 'test reversal of wastage batch' });
+  rep('Reversing batch H returns everything that left stock, wasted part included (500 / 500)', r.s === 200 && (await stock(PRE, RMW)) === 500 && (await stock(LAB, RMW)) === 500, `[${r.s}] ${r.e}`);
+
   // ---------- downtime
   r = await api('tech', 'POST', `/production/machines/${M.id}/downtime`, { start_time: new Date().toISOString(), category: 'breakdown', reason: 'Bearing failure' }); const dt = r.d || {};
   rep('Technician logs a breakdown -> machine status breakdown', r.s === 201 && (await q('select status from machines where id=$1', [M.id]))[0].status === 'breakdown');
@@ -133,12 +171,12 @@ const { start } = require('./harness');
   // ---------- audit + integrity
   const aud = await q(`select count(*)::int n from audit_logs where entity_type='production_batch' and entity_id = any($1)`, [[A.id, B.id, C.id, E.id]]);
   rep('Production batch changes are in the audit trail', aud[0].n >= 12, `rows=${aud[0].n}`);
-  for (const [label, pid] of [['raw material', RM], ['finished good', FG]]) {
+  for (const [label, pid] of [['raw material', RM], ['finished good', FG], ['preform', PRE], ['label', LAB]]) {
     const sl = Number((await q('select coalesce(sum(quantity),0) n from stock_levels where product_id=$1', [pid]))[0].n);
     const sm = Number((await q('select coalesce(sum(signed_quantity),0) n from stock_movements where product_id=$1', [pid]))[0].n);
     rep(`Inventory integrity (${label}): stock_levels equals the signed movement ledger`, Math.abs(sl - sm) < 0.0005, `levels=${sl} ledger=${sm}`);
   }
-  rep('No negative stock for the test items', Number((await q('select count(*)::int n from stock_levels where product_id = any($1) and quantity<0', [[RM, FG, FG2]]))[0].n) === 0);
+  rep('No negative stock for the test items', Number((await q('select count(*)::int n from stock_levels where product_id = any($1) and quantity<0', [[RM, FG, FG2, PRE, LAB]]))[0].n) === 0);
   rep('General ledger still balanced', await gl());
 
   await finish();

@@ -30,7 +30,10 @@ test('a cash sale of bottled water is saved as paid and reduces stock', async ({
 
   const form = page.locator('form.form-modern');
   await form.locator('.form-field', { hasText: 'Warehouse' }).locator('select').selectOption({ label: s.warehouses.fg.name });
-  await form.locator('select').filter({ has: page.locator('option', { hasText: 'Product…' }) }).selectOption({ label: `${s.products.bottle.name} (pcs)` });
+  // the product list now shows only stock in the chosen warehouse, labelled "<name> (pcs) — in stock: N"
+  const productSelect = form.locator('select').filter({ has: page.locator('option', { hasText: 'Product…' }) });
+  const productValue = await productSelect.locator('option', { hasText: s.products.bottle.name }).getAttribute('value');
+  await productSelect.selectOption(productValue);
   await form.getByPlaceholder('Qty').fill('3');
   await form.getByPlaceholder('Unit price').fill('1.50');
   await expect(form.getByText('Total: $4.50', { exact: true })).toBeVisible();
