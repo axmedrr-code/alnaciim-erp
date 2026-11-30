@@ -14,6 +14,10 @@ const ROLES = [...CREW_ROLES, 'Admin'];
 const num = (v) => Number(v || 0);
 const BALANCE = `so.total_amount - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.sales_order_id = so.id AND p.voided_at IS NULL), 0)`;
 
+// A user finds only HIS customers: the ones registered by him or given to him (customers.sales_rep_id), and the ones he has sold to.
+// $3 is the user id.
+const MINE = `(c.sales_rep_id = $3 OR EXISTS (SELECT 1 FROM sales_orders mo WHERE mo.customer_id = c.id AND mo.sales_rep_id = $3 AND mo.status NOT IN ('cancelled', 'reversed')))`;
+
 async function myTruck(req) {
   return findCrewTruck(req.user.id);
 }
@@ -39,12 +43,16 @@ router.get('/customers', requireRole(...ROLES), asyncHandler(async (req, res) =>
   const q = String(req.query.q || '').trim();
   const compact = q.replace(/[,\s]/g, '');
   if (q.length < 2 || compact.length < 2) return res.json({ data: [], error: null });
+  // a phone number is found whatever way it was typed (+252 90 ..., 090-..., spaces): it is compared as digits only (3 or more)
+  const digits = q.replace(/\D/g, '');
   const { rows } = await pool.query(
     `SELECT c.id, c.name, c.hno, c.phone, c.credit_limit::float AS credit_limit
      FROM customers c
      WHERE c.status = 'active' AND (c.business_line IS NULL OR c.business_line IN ('bottled_water', 'both'))
-       AND (c.name ILIKE $1 OR COALESCE(c.phone, '') ILIKE $1 OR regexp_replace(COALESCE(c.hno, ''), '[,\\s]', '', 'g') ILIKE $2)
-     ORDER BY c.name LIMIT 20`, [`%${q}%`, `%${compact}%`]);
+       AND ${MINE}
+       AND (c.name ILIKE $1 OR COALESCE(c.phone, '') ILIKE $1 OR regexp_replace(COALESCE(c.hno, ''), '[,\\s]', '', 'g') ILIKE $2
+            OR (length($4) >= 3 AND regexp_replace(COALESCE(c.phone, ''), '[^0-9]', '', 'g') LIKE '%' || $4 || '%'))
+     ORDER BY c.name LIMIT 20`, [`%${q}%`, `%${compact}%`, req.user.id, digits]);
   res.json({ data: rows, error: null });
 }));
 
@@ -58,14 +66,16 @@ router.post('/customers', requireRole(...ROLES), asyncHandler(async (req, res) =
   if (phone.length > 30) throw new ApiError(400, 'The phone number is too long');
   const customer = await withTransaction(async (client) => {
     if (phone) {
-      const dupe = (await client.query(`SELECT id, name, hno FROM customers WHERE phone = $1 AND status = 'active' LIMIT 1`, [phone])).rows[0];
-      if (dupe) throw new ApiError(409, `This phone number already belongs to ${dupe.name} (${dupe.hno}): search for the customer instead`);
+      const dupe = (await client.query(`SELECT id, name, hno, sales_rep_id FROM customers WHERE phone = $1 AND status = 'active' LIMIT 1`, [phone])).rows[0];
+      if (dupe && dupe.sales_rep_id === req.user.id) throw new ApiError(409, `This phone number already belongs to ${dupe.name} (${dupe.hno}): search for the customer instead`);
+      // another person's customer is not shown to this user: no name, only the number of the record
+      if (dupe) throw new ApiError(409, `This phone number is already registered (${dupe.hno}) under another seller: ask the Sales Manager to give the customer to you`);
     }
     const hno = await nextHno(client, 'customer');
     const { rows } = await client.query(
-      `INSERT INTO customers (code, hno, name, type, phone, credit_limit, business_line)
-       VALUES ($1, $2, $3, 'retail', $4, 0.01, 'bottled_water') RETURNING id, name, hno, phone, credit_limit::float AS credit_limit`,
-      [`TS-${hno}`.slice(0, 20), hno, name, phone || null]);
+      `INSERT INTO customers (code, hno, name, type, phone, credit_limit, business_line, sales_rep_id)
+       VALUES ($1, $2, $3, 'retail', $4, 0.01, 'bottled_water', $5) RETURNING id, name, hno, phone, credit_limit::float AS credit_limit`,
+      [`TS-${hno}`.slice(0, 20), hno, name, phone || null, req.user.id]);
     await logAudit(client, { userId: req.user.id, action: 'CREATE', entityType: 'customer', entityId: rows[0].id, newValue: { ...rows[0], registered_from_truck: truck.plate_number } });
     return rows[0];
   });

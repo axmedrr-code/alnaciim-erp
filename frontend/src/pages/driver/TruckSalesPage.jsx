@@ -107,13 +107,13 @@ function SellTab({ truck, stock, onSold }) {
           </div>
         ) : (
           <div>
-            <input aria-label="Find a customer" placeholder="Search by name, HNO or phone…" value={text} onChange={(e) => setText(e.target.value)} autoComplete="off" />
+            <input aria-label="Find a customer" placeholder="Search your customers by name, HNO or phone…" value={text} onChange={(e) => setText(e.target.value)} autoComplete="off" />
             {debounced.length >= 2 && (
               <div style={{ marginTop: 6 }}>
                 {loading && !found ? <div className="muted">Searching…</div> : found?.length ? found.map((c) => (
                   <button type="button" key={c.id} className="btn secondary" style={{ display: 'block', width: '100%', textAlign: 'left', marginBottom: 4 }} onClick={() => setCustomer(c)}>
                     {c.name} <span className="muted">· {c.hno}{c.phone ? ` · ${c.phone}` : ''}</span>
-                  </button>)) : <div className="muted">No customer found.</div>}
+                  </button>)) : <div className="muted">No customer of yours found. Try the name or the phone number, or register a new customer.</div>}
               </div>
             )}
             <button type="button" className="secondary" style={{ marginTop: 8 }} onClick={() => setRegistering(true)}>+ New customer</button>

@@ -70,6 +70,9 @@ test('the Driver of the truck sells on credit to a customer who has a credit acc
   const { bottle } = fixtures();
   const cargo = await cargoWarehouse();
   const before = await stockOf(bottle, cargo);
+  // each user finds only his own customers: the Sales Manager has given this customer to the driver
+  const { cust } = fixtures();
+  await query(`update customers set sales_rep_id = (select id from users where email = $1) where id = $2`, [email('drv'), cust]);
   await loginOk(page, 'drv');
   await page.getByRole('link', { name: 'Truck Sales' }).click();
   await page.getByLabel('Find a customer').fill('E2E Test Customer');
@@ -117,4 +120,17 @@ test('other roles cannot reach Truck Sales', async ({ page }) => {
   await loginOk(page, 'cashier');
   await page.goto('/truck-sales');
   await expect(page.getByText('You do not have access to this page')).toBeVisible();
+});
+
+test('each user finds only his own customers, by name or by phone number', async ({ page }) => {
+  await query(`update customers set phone = '+252 61 555 0199' where name = $1`, [walkIn]);
+  await loginOk(page, 'rep');
+  const find = page.getByLabel('Find a customer');
+  await find.fill('E2E Test Customer'); // belongs to the driver
+  await expect(page.getByText(/No customer of yours found/)).toBeVisible();
+  await expect(page.getByRole('button', { name: /E2E Test Customer/ })).toHaveCount(0);
+  await find.fill('61 555 0199'); // his own, found by the phone number written another way
+  await expect(page.getByRole('button', { name: new RegExp(walkIn) })).toBeVisible();
+  await find.fill(walkIn.slice(0, 12)); // and by name
+  await expect(page.getByRole('button', { name: new RegExp(walkIn) })).toBeVisible();
 });
