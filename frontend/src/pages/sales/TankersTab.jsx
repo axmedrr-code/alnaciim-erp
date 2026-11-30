@@ -18,9 +18,10 @@ function FleetSection() {
   const isAdmin = user?.role === 'Admin';
   const canEditOperational = isAdmin || MANAGER_ROLES.includes(user?.role);
   const { rows, reload } = useApi('/trucks');
-  const { rows: users } = useApi('/users');
-  const drivers = users?.filter((u) => u.role_name === 'Driver' && u.is_active !== false);
-  const salesmen = users?.filter((u) => u.role_name === 'Sales Rep' && u.is_active !== false);
+  // the active drivers and salesmen to choose from (not the Admin-only users list, so the managers who may assign a truck get them too)
+  const { rows: crew } = useApi(canEditOperational ? '/trucks/crew' : null);
+  const drivers = crew?.filter((u) => u.role_name === 'Driver');
+  const salesmen = crew?.filter((u) => u.role_name === 'Sales Rep');
   const [form, setForm] = useState(EMPTY_FORM);
   const [showForm, setShowForm] = useState(false);
   const [error, setError] = useState(null);
