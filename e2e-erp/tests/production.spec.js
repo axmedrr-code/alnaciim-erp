@@ -114,3 +114,21 @@ test('making a bill of materials shows what is in stock and names the material t
   await expect(form.getByLabel('Stock check')).toContainText('E2E PET Preform');
   await expect(form.getByRole('button', { name: /Save BOM/ })).toBeEnabled(); // a short stock does not stop the recipe from being saved
 });
+
+test('a production order is found by its bill of materials, its product and its machine', async ({ page }) => {
+  await loginOk(page, 'pm1');
+  await page.goto('/production');
+  await group(page, 'Production Orders').click();
+  await page.getByRole('button', { name: 'All batches' }).click();
+  const search = page.getByPlaceholder(/Search batch/);
+  await expect(row(page)).toBeVisible();
+  await expect(row(page)).toContainText('E2E Bottle BOM'); // the Bill of Materials column
+  await search.fill('E2E Bottle BOM'); // by the BOM name
+  await expect(row(page)).toBeVisible();
+  await search.fill('E2E Filling Line'); // by the machine
+  await expect(row(page)).toBeVisible();
+  await search.fill('E2E Bottled Water 1.5L'); // by the product
+  await expect(row(page)).toBeVisible();
+  await search.fill('no such order anywhere');
+  await expect(page.getByText('No records match your search.')).toBeVisible();
+});

@@ -257,8 +257,10 @@ router.get('/batches', requireRole(...PERM.PRODUCTION_VIEW), asyncHandler(async 
     `SELECT pb.*, (pb.actual_qty - pb.planned_qty) AS production_variance,
             CASE WHEN pb.planned_qty > 0 AND pb.actual_qty IS NOT NULL THEN ((pb.actual_qty - pb.planned_qty) / pb.planned_qty) * 100 ELSE NULL END AS production_variance_pct,
             m.name AS machine_name, p.name AS product_name, u.full_name AS supervisor_name,
-            cu.full_name AS completed_by_name, dw.name AS destination_warehouse_name
+            cu.full_name AS completed_by_name, dw.name AS destination_warehouse_name,
+            bm.id AS bom_id, bm.name AS bom_name, bm.is_active AS bom_active
      FROM production_batches pb
+     LEFT JOIN bill_of_materials bm ON bm.product_id = pb.product_id -- a product has one bill of materials: the recipe the order will consume
      JOIN machines m ON m.id = pb.machine_id
      LEFT JOIN products p ON p.id = pb.product_id
      JOIN users u ON u.id = pb.supervisor_id
@@ -564,7 +566,7 @@ router.post('/batches/:id/reverse', requireRole('Admin', 'Production Manager'), 
 // ---- Bill of materials ----
 router.get('/bom', requireRole(...PERM.PRODUCTION_VIEW), asyncHandler(async (req, res) => {
   const { rows } = await pool.query(
-    `SELECT bom.*, p.name AS product_name, p.sku
+    `SELECT bom.*, p.name AS product_name, p.sku, (SELECT COUNT(*)::int FROM bom_items bi WHERE bi.bom_id = bom.id) AS item_count
      FROM bill_of_materials bom JOIN products p ON p.id = bom.product_id
      ORDER BY p.name`
   );

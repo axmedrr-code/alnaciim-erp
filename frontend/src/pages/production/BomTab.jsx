@@ -69,6 +69,9 @@ export default function BomTab() {
   const canMake = checks.length ? Math.min(...checks.map((c) => c.units)) : null;
   const short = checks.filter((c) => c.units < 1);
 
+  // a product has only one bill of materials: say so before the Save fails
+  const existingBom = productId ? rows?.find((b) => String(b.product_id) === String(productId)) : null;
+
   function updateItem(i, field, value) {
     setItems((prev) => prev.map((it, idx) => (idx === i ? { ...it, [field]: value } : it)));
   }
@@ -111,8 +114,9 @@ export default function BomTab() {
                 <label>Finished Good</label>
                 <select required value={productId} onChange={(e) => setProductId(e.target.value)}>
                   <option value="">Select…</option>
-                  {finishedGoods?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                  {finishedGoods?.map((p) => <option key={p.id} value={p.id}>{p.name}{rows?.some((b) => b.product_id === p.id) ? ' — has a BOM' : ''}</option>)}
                 </select>
+                {existingBom && <span style={{ fontSize: 12, color: 'var(--danger, #b91c1c)' }} role="alert">This product already has the Bill of Materials “{existingBom.name}”. A product can have only one: choose another product.</span>}
               </div>
               <div className="form-field">
                 <label>BOM Name</label>
@@ -144,7 +148,7 @@ export default function BomTab() {
             <button type="button" className="secondary" onClick={() => setItems((p) => [...p, { raw_material_product_id: '', quantity_per_unit: '' }])}><Plus size={13} /> Add Material</button>
           </div>
           <div className="form-actions">
-            <button className="btn" type="submit"><CheckCircle2 size={15} /> Save BOM</button>
+            <button className="btn" type="submit" disabled={!!existingBom}><CheckCircle2 size={15} /> Save BOM</button>
             <button type="button" className="secondary" onClick={() => setShowForm(false)}>Cancel</button>
           </div>
         </form>
