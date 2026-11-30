@@ -130,6 +130,9 @@ function SellTab({ truck, stock, onSold }) {
               {stock.map((s) => <option key={s.product_id} value={s.product_id}>{s.name} ({s.quantity} left)</option>)}
             </select>
             <input aria-label="Cartons" required type="number" min="1" step="1" placeholder="Qty" value={l.quantity} onChange={(e) => update(i, { quantity: e.target.value })} style={{ flex: 1 }} />
+            {lines.length > 1 && (
+              <button type="button" className="secondary" aria-label={`Remove line ${i + 1}`} title="Remove this line" onClick={() => setLines((p) => p.filter((_, idx) => idx !== i))}>×</button>
+            )}
           </div>
         ))}
         <button type="button" className="secondary" onClick={() => setLines((p) => [...p, { product_id: '', quantity: '' }])}>+ Add product</button>
