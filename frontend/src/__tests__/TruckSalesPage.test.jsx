@@ -1,0 +1,115 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import TruckSalesPage from '../pages/driver/TruckSalesPage';
+
+vi.mock('../api/client', () => ({ default: { get: vi.fn(), post: vi.fn(), interceptors: { request: { use() {} }, response: { use() {} } } } }));
+import client from '../api/client';
+
+const send = (data) => Promise.resolve({ data: { data } });
+const TRUCK = { truck: { id: 1, plate_number: 'TRK-12', cargo_warehouse_id: 77, driver_name: 'Dahir', salesman_name: 'Sahra' }, stock: [{ product_id: 5, name: 'Bottled Water 1.5L', unit_price: 20, quantity: 22 }] };
+const CUSTOMER = { id: 9, name: 'Hodan Shop', hno: '88', phone: '064' };
+beforeEach(() => {
+  client.get.mockReset(); client.post.mockReset();
+  client.get.mockImplementation((url) => {
+    const u = String(url);
+    if (u === '/truck-sales/my-truck') return send(TRUCK);
+    if (u.startsWith('/truck-sales/customers')) return send([CUSTOMER]);
+    if (u === '/truck-sales/debtors') return send([{ id: 9, name: 'Hodan Shop', hno: '88', phone: '064', owed: 60 }]);
+    if (u === '/truck-sales/today') return send({ invoices: 4, cash_sales: 300, credit_sales: 60, collected: 60, collected_cash: 25, to_hand_over: 325 });
+    return send([]);
+  });
+  client.post.mockResolvedValue({ data: { data: { invoice_hno: 'HNO-INV-1', total_amount: 100, payments: [{ transaction_hno: 'HNO-TXN-1' }] } } });
+});
+const open = async () => { render(<TruckSalesPage />); await screen.findByText(/TRK-12/); };
+const pickCustomer = async () => {
+  fireEvent.change(screen.getByLabelText('Find a customer'), { target: { value: 'hodan' } });
+  fireEvent.click(await screen.findByText(/Hodan Shop/));
+};
+const fillCartons = (qty) => {
+  fireEvent.change(screen.getByLabelText('Product'), { target: { value: '5' } });
+  fireEvent.change(screen.getByLabelText('Cartons'), { target: { value: qty } });
+};
+
+describe('Truck Sales page (Driver and Sales Rep)', () => {
+  it('shows the truck, its crew and the cartons on it with the price', async () => {
+    await open();
+    expect(screen.getByText(/driver Dahir/)).toBeInTheDocument();
+    expect(screen.getByText(/salesman Sahra/)).toBeInTheDocument();
+    const stock = screen.getByLabelText('Cartons on the truck');
+    expect(within(stock).getByText('Bottled Water 1.5L')).toBeInTheDocument();
+    expect(within(stock).getByText(/22 · \$20\.00/)).toBeInTheDocument();
+  });
+
+  it('says so when no truck is assigned', async () => {
+    client.get.mockImplementation(() => send({ truck: null, stock: [] }));
+    render(<TruckSalesPage />);
+    expect(await screen.findByText(/No truck is assigned to you/)).toBeInTheDocument();
+  });
+
+  it('sells for cash: the total follows the list price and the sale goes to the stock place of the truck', async () => {
+    await open();
+    await pickCustomer();
+    fillCartons('5');
+    expect(screen.getByLabelText('Total')).toHaveTextContent('$100.00');
+    fireEvent.click(screen.getByRole('button', { name: 'Save cash sale' }));
+    await waitFor(() => expect(client.post).toHaveBeenCalledWith('/retail/sales', { customer_id: 9, department: 'bottled_water', warehouse_id: 77, payment_type: 'cash', cash_payment_method: 'cash', items: [{ product_id: 5, quantity: 5 }] }));
+    expect(await screen.findByRole('status')).toHaveTextContent('Cash sale saved: HNO-INV-1');
+  });
+
+  it('sells on credit when Credit is chosen', async () => {
+    await open();
+    await pickCustomer();
+    fillCartons('3');
+    fireEvent.click(screen.getByLabelText('Credit'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save credit sale' }));
+    await waitFor(() => expect(client.post).toHaveBeenCalledWith('/retail/sales', expect.objectContaining({ payment_type: 'credit', items: [{ product_id: 5, quantity: 3 }] })));
+  });
+
+  it('registers a new customer on the spot and selects it', async () => {
+    client.post.mockResolvedValueOnce({ data: { data: { id: 50, name: 'Walk-in', hno: 'HNO-C-9', phone: '07' } } });
+    await open();
+    fireEvent.click(screen.getByRole('button', { name: '+ New customer' }));
+    fireEvent.change(screen.getByLabelText('New customer name'), { target: { value: 'Walk-in' } });
+    fireEvent.change(screen.getByLabelText('New customer phone'), { target: { value: '07' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Register customer' }));
+    await waitFor(() => expect(client.post).toHaveBeenCalledWith('/truck-sales/customers', { name: 'Walk-in', phone: '07' }));
+    expect(await screen.findByText('Walk-in')).toBeInTheDocument();
+    expect(screen.getByText(/HNO-C-9/)).toBeInTheDocument();
+  });
+
+  it('refuses to save a sale without a customer', async () => {
+    await open();
+    fillCartons('1');
+    fireEvent.click(screen.getByRole('button', { name: 'Save cash sale' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Choose or register the customer first');
+    expect(client.post).not.toHaveBeenCalled();
+  });
+
+  it('collects what a customer owes in cash or mobile money, for bottled water', async () => {
+    await open();
+    fireEvent.click(screen.getByRole('tab', { name: 'Collect' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Collect from Hodan Shop' }));
+    expect(screen.getByLabelText('Amount from Hodan Shop')).toHaveValue(60);
+    fireEvent.change(screen.getByLabelText('Amount from Hodan Shop'), { target: { value: '25' } });
+    fireEvent.change(screen.getByLabelText('Method'), { target: { value: 'mobile_money' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Receive' }));
+    await waitFor(() => expect(client.post).toHaveBeenCalledWith('/billing/payments', { customer_id: 9, amount: 25, method: 'mobile_money', department: 'bottled_water' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('receipt HNO-TXN-1');
+  });
+
+  it('Today shows the cash to hand over', async () => {
+    await open();
+    fireEvent.click(screen.getByRole('tab', { name: 'Today' }));
+    expect(await screen.findByLabelText('Cash to hand over')).toHaveTextContent('$325.00');
+    expect(screen.getByText(/4 invoice\(s\)/)).toBeInTheDocument();
+  });
+
+  it('shows the server message when a sale is refused', async () => {
+    client.post.mockRejectedValueOnce({ response: { data: { error: 'Insufficient stock of Bottled Water in Truck TRK-12 (cartons): requested 500, available 22' } } });
+    await open();
+    await pickCustomer();
+    fillCartons('500');
+    fireEvent.click(screen.getByRole('button', { name: 'Save cash sale' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('requested 500, available 22');
+  });
+});

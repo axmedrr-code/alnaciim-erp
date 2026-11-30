@@ -623,7 +623,8 @@ const truckCreate = z.object({
     model: z.string().optional().nullable(),
     capacity: money.optional(),
     capacity_unit: z.string().optional().nullable(),
-    assigned_driver_id: idOptional
+    assigned_driver_id: idOptional,
+    assigned_salesman_id: idOptional
   })
 });
 
@@ -926,6 +927,7 @@ const truckUpdate = z.object({
     plate_number: z.string().min(1).optional(),
     model: z.string().optional().nullable(),
     assigned_driver_id: idOptional,
+    assigned_salesman_id: idOptional,
     status: z.enum(['active', 'maintenance', 'inactive']).optional(),
     notes: z.string().optional().nullable(),
     reason: z.string().optional().nullable()

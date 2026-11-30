@@ -38,7 +38,12 @@ function DriverLayout() {
   return (
     <div className="app-shell app-shell--driver">
       <header className="topbar">
-        <div className="topbar__left"><strong>Alnaciim ERP — Driver</strong><NavLink to="/logistics" className="btn secondary small">Report Incident</NavLink></div>
+        <div className="topbar__left">
+          <strong>Alnaciim ERP — {user?.role === 'Sales Rep' ? 'Sales' : 'Driver'}</strong>
+          <NavLink to="/truck-sales" className="btn secondary small">Truck Sales</NavLink>
+          {user?.role === 'Driver' && <NavLink to="/driver" className="btn secondary small">My Deliveries</NavLink>}
+          {user?.role === 'Driver' && <NavLink to="/logistics" className="btn secondary small">Report Incident</NavLink>}
+        </div>
         <div className="topbar__user">
           <span>{user?.fullName}</span>
           <button onClick={() => { logout(); navigate('/login'); }}><LogOut size={14} /> Log out</button>
@@ -59,7 +64,7 @@ export default function Layout() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('sidebarCollapsed') === 'true');
 
-  if (user?.role === 'Driver') return <DriverLayout />;
+  if (['Driver', 'Sales Rep'].includes(user?.role)) return <DriverLayout />;
 
   const visible = NAV_ITEMS.filter((item) => !item.roles || item.roles.includes(user?.role));
   const currentLabel = visible.find((item) => (item.to === '/' ? location.pathname === '/' : location.pathname.startsWith(item.to)))?.label || 'Alnaciim ERP';

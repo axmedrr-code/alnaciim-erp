@@ -18,7 +18,8 @@ export const ROUTE_ROLES = {
   '/finance': ['Admin', 'Finance Officer'],
   '/reports': REPORT_ROLES,
   '/settings': ['Admin'],
-  '/driver': ['Admin', 'Driver']
+  '/driver': ['Admin', 'Driver'],
+  '/truck-sales': ['Admin', 'Driver', 'Sales Rep']
 };
 
 export function canAccess(role, path) {

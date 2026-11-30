@@ -12,7 +12,7 @@ const USERS = [
   ['opm', 'Operation Manager'], ['fin', 'Finance Officer'], ['coll', 'Collector'], ['de', 'Data Entry Operator'],
   ['admin', 'Admin'], ['pw', 'Cashier'],
   ['pm1', 'Production Manager'], ['pm2', 'Production Manager'], ['tech', 'Technician'], ['rsup', 'Route Supervisor'],
-  ['proc', 'Procurement Officer'], ['sales', 'Sales Manager']
+  ['proc', 'Procurement Officer'], ['sales', 'Sales Manager'], ['rep', 'Sales Rep'], ['drv', 'Driver']
 ];
 
 module.exports = async () => {
@@ -76,6 +76,11 @@ module.exports = async () => {
                             on conflict (plate_number) do update set status = 'active' returning id`))[0].id;
     await pool.query(`insert into route_runs (route_number, route_date, truck_id, driver_id, created_by) values ('E2E-RT-1', current_date, $1, $2, $2)
                       on conflict (route_number) do nothing`, [truck, admin]);
+    // the crew of the E2E truck: a driver and a salesman (Sales Rep); the bottle has a list price (a sale from the truck is at the list price)
+    const crew = async (key) => (await q('select id from users where email = $1', [`e2e.${key}@alnaciim.test`]))[0].id;
+    await pool.query('update trucks set assigned_driver_id = null, assigned_salesman_id = null where assigned_driver_id = $1 or assigned_salesman_id = $2', [await crew('drv'), await crew('rep')]);
+    await pool.query('update trucks set assigned_driver_id = $2, assigned_salesman_id = $3 where id = $1', [truck, await crew('drv'), await crew('rep')]);
+    await pool.query('update products set unit_price = 25 where id = $1', [bottle]);
     // the truck-cartons flow starts from an empty truck: close an open load left by an earlier run and clear what a shortage left on the truck
     await pool.query(`update truck_carton_loads set status = 'returned', returned_at = now(), returned_by = $2 where truck_id = $1 and status = 'loaded'`, [truck, admin]);
     const cargo = (await q('select cargo_warehouse_id from trucks where id = $1', [truck]))[0].cargo_warehouse_id;

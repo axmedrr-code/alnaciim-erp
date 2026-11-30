@@ -21,6 +21,7 @@ vi.mock('../pages/finance/FinancePage', page('Finance'));
 vi.mock('../pages/reports/ReportsPage', page('Reports'));
 vi.mock('../pages/settings/SettingsPage', page('Settings'));
 vi.mock('../pages/driver/DriverPage', page('Driver'));
+vi.mock('../pages/driver/TruckSalesPage', page('TruckSales'));
 vi.mock('../pages/procurement/RequisitionsPage', page('Requisitions'));
 vi.mock('../pages/OperationsDashboard', page('Operations'));
 vi.mock('../pages/LogisticsExceptionsPage', page('Logistics'));
@@ -33,7 +34,7 @@ vi.mock('../components/UserMenu', () => ({ default: () => null }));
 const STUB = {
   '/operations': 'Operations', '/logistics': 'Logistics', '/tanker-loading': 'TankerLoading', '/collections': 'Collections',
   '/inventory': 'Inventory', '/production': 'Production', '/sales': 'Sales', '/requisitions': 'Requisitions', '/procurement': 'Procurement',
-  '/maintenance': 'Maintenance', '/finance': 'Finance', '/reports': 'Reports', '/settings': 'Settings', '/driver': 'Driver'
+  '/maintenance': 'Maintenance', '/finance': 'Finance', '/reports': 'Reports', '/settings': 'Settings', '/driver': 'Driver', '/truck-sales': 'TruckSales'
 };
 
 function signIn(role) {
@@ -88,7 +89,7 @@ describe('the sidebar shows exactly the pages the role may open', () => {
     const { container } = open('/requisitions');
     await screen.findByText('PAGE:Requisitions');
     const links = [...container.querySelectorAll('aside nav a')].map((a) => a.getAttribute('href')).sort();
-    const expected = ['/', ...EXPECTED[role].filter((p) => p !== '/driver')].sort();
+    const expected = ['/', ...EXPECTED[role].filter((p) => p !== '/driver' && p !== '/truck-sales')].sort();
     expect(links).toEqual(expected);
   });
 
@@ -97,5 +98,31 @@ describe('the sidebar shows exactly the pages the role may open', () => {
     const { container } = open('/driver');
     await screen.findByText('PAGE:Driver');
     expect(container.querySelector('aside')).toBeNull();
+  });
+});
+
+describe('the crew of a truck (Sales Rep)', () => {
+  it('lands on Truck Sales in the minimal shell, without the sidebar', async () => {
+    signIn('Sales Rep');
+    const { container } = open('/');
+    await screen.findByText('PAGE:TruckSales');
+    expect(container.querySelector('aside')).toBeNull();
+    expect(screen.getByRole('link', { name: 'Truck Sales' })).toBeInTheDocument();
+  });
+
+  it('cannot open the sales console, finance or the stores by typing the address', async () => {
+    for (const path of ['/sales', '/finance', '/inventory', '/tanker-loading']) {
+      signIn('Sales Rep');
+      const { unmount } = open(path);
+      expect(await screen.findByText(/You do not have access to this page/)).toBeInTheDocument();
+      unmount();
+    }
+  });
+
+  it('a Driver also gets Truck Sales, next to My Deliveries', async () => {
+    signIn('Driver');
+    open('/truck-sales');
+    await screen.findByText('PAGE:TruckSales');
+    expect(screen.getByRole('link', { name: 'My Deliveries' })).toBeInTheDocument();
   });
 });

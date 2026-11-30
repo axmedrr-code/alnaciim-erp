@@ -20,6 +20,7 @@ function FleetSection() {
   const { rows, reload } = useApi('/trucks');
   const { rows: users } = useApi('/users');
   const drivers = users?.filter((u) => u.role_name === 'Driver');
+  const salesmen = users?.filter((u) => u.role_name === 'Sales Rep' && u.is_active !== false);
   const [form, setForm] = useState(EMPTY_FORM);
   const [showForm, setShowForm] = useState(false);
   const [error, setError] = useState(null);
@@ -91,7 +92,7 @@ function FleetSection() {
       )}
 
       {editingId && (
-        <EditTruckForm
+        <EditTruckForm salesmen={salesmen}
           truck={rows.find((t) => t.id === editingId)}
           isAdmin={isAdmin}
           drivers={drivers}
@@ -116,11 +117,12 @@ function FleetSection() {
 // Only the fields the acting role may actually change are rendered at all —
 // Plate Number/Model never even appear in the DOM for a non-Admin, matching
 // "hide the option" rather than showing it disabled.
-function EditTruckForm({ truck, isAdmin, drivers, onClose, onSaved }) {
+function EditTruckForm({ truck, isAdmin, drivers, salesmen, onClose, onSaved }) {
   const [plateNumber, setPlateNumber] = useState(truck.plate_number);
   const [model, setModel] = useState(truck.model || '');
   const [reason, setReason] = useState('');
   const [assignedDriverId, setAssignedDriverId] = useState(truck.assigned_driver_id || '');
+  const [assignedSalesmanId, setAssignedSalesmanId] = useState(truck.assigned_salesman_id || '');
   const [status, setStatus] = useState(truck.status);
   const [notes, setNotes] = useState(truck.notes || '');
   const [error, setError] = useState(null);
@@ -135,7 +137,7 @@ function EditTruckForm({ truck, isAdmin, drivers, onClose, onSaved }) {
       return;
     }
     try {
-      const body = { assigned_driver_id: assignedDriverId || null, status, notes };
+      const body = { assigned_driver_id: assignedDriverId || null, assigned_salesman_id: assignedSalesmanId || null, status, notes };
       if (isAdmin) {
         body.plate_number = plateNumber;
         body.model = model;
@@ -173,6 +175,13 @@ function EditTruckForm({ truck, isAdmin, drivers, onClose, onSaved }) {
           </select>
         </div>
         <div className="form-field">
+          <label>Assigned Salesman (Sales Rep)</label>
+          <select value={assignedSalesmanId} onChange={(e) => setAssignedSalesmanId(e.target.value)}>
+            <option value="">Unassigned</option>
+            {salesmen?.map((d) => <option key={d.id} value={d.id}>{d.full_name}</option>)}
+          </select>
+        </div>
+        <div className="form-field">
           <label>Status</label>
           <select value={status} onChange={(e) => setStatus(e.target.value)}>
             <option value="active">Active</option>
@@ -199,7 +208,7 @@ function Table_({ rows, isAdmin, canEditOperational, onEdit, onArchive }) {
   return (
     <div className="table-wrap">
       <table>
-        <thead><tr><th>Plate Number</th><th>Model</th><th>Capacity</th><th>Driver</th><th>Status</th><th></th></tr></thead>
+        <thead><tr><th>Plate Number</th><th>Model</th><th>Capacity</th><th>Driver</th><th>Salesman</th><th>Status</th><th></th></tr></thead>
         <tbody>
           {rows.map((t) => (
             <tr key={t.id}>
@@ -207,6 +216,7 @@ function Table_({ rows, isAdmin, canEditOperational, onEdit, onArchive }) {
               <td>{t.model || '—'}</td>
               <td>{t.capacity ? `${Number(t.capacity).toLocaleString()} ${t.capacity_unit || ''}` : '—'}</td>
               <td>{t.driver_name || '—'}</td>
+              <td>{t.salesman_name || '—'}</td>
               <td><span className={`badge badge--${STATUS_BADGE[t.status] || 'info'}`}>{t.status}</span></td>
               <td style={{ display: 'flex', gap: 6 }}>
                 {canEditOperational && <button className="btn secondary" onClick={() => onEdit(t.id)}>Edit</button>}
