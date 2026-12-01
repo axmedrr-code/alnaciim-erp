@@ -39,7 +39,8 @@ router.post('/login', loginIpLimiter, loginAccountLimiter, validate(schemas.logi
   };
   const token = jwt.sign(payload, process.env.JWT_SECRET, { algorithm: 'HS256', expiresIn: process.env.JWT_EXPIRES_IN || '8h' });
 
-  const team = (await pool.query('SELECT DISTINCT assigned_warehouse_id AS w FROM users WHERE supervisor_id = $1 AND is_active AND assigned_warehouse_id IS NOT NULL', [user.id])).rows.map((r) => Number(r.w));
+  const team = (await pool.query(`SELECT assigned_warehouse_id AS w FROM users WHERE supervisor_id = $1 AND is_active AND assigned_warehouse_id IS NOT NULL
+    UNION SELECT warehouse_id FROM user_warehouses uw JOIN warehouses w2 ON w2.id = uw.warehouse_id AND w2.is_active WHERE uw.user_id = $1`, [user.id])).rows.map((r) => Number(r.w));
   const warehouseIds = [...new Set([...(user.assigned_warehouse_id ? [Number(user.assigned_warehouse_id)] : []), ...team])];
   res.json({ data: { token, user: { ...payload, warehouseIds } }, error: null });
 }));

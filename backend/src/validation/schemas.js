@@ -903,6 +903,7 @@ const userUpdate = z.object({
     department_id: idOptional,
     phone: z.string().optional().nullable(),
     assigned_warehouse_id: idOptional,
+    warehouse_ids: z.array(id).max(30).optional(),
     supervisor_id: idOptional,
     is_active: z.boolean().optional(),
     commission_rate: z.coerce.number().min(0).max(100).optional().nullable()

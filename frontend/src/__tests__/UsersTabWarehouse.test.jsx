@@ -15,9 +15,9 @@ const WH = [
 ];
 const ROLES = [{ id: 7, name: 'Storekeeper' }, { id: 8, name: 'Cashier' }];
 const USERS = [
-  { id: 10, full_name: 'Abdimahad', email: 'abdi@x.com', role_name: 'Storekeeper', role_id: 7, is_active: true, assigned_warehouse_id: null, assigned_warehouse_name: null },
-  { id: 11, full_name: 'Sagal Abdi', email: 'sagal@x.com', role_name: 'Storekeeper', role_id: 7, is_active: true, assigned_warehouse_id: 1, assigned_warehouse_name: 'Finished Goods Warehouse' },
-  { id: 12, full_name: 'Old Timer', email: 'old@x.com', role_name: 'Cashier', role_id: 8, is_active: false, assigned_warehouse_id: 3, assigned_warehouse_name: 'TST Old Store' }
+  { id: 10, full_name: 'Abdimahad', email: 'abdi@x.com', role_name: 'Storekeeper', role_id: 7, is_active: true, assigned_warehouse_id: null, assigned_warehouse_name: null, warehouse_ids: [] },
+  { id: 11, full_name: 'Sagal Abdi', email: 'sagal@x.com', role_name: 'Storekeeper', role_id: 7, is_active: true, assigned_warehouse_id: 1, assigned_warehouse_name: 'Finished Goods Warehouse', warehouse_ids: [1, 2] },
+  { id: 12, full_name: 'Old Timer', email: 'old@x.com', role_name: 'Cashier', role_id: 8, is_active: false, assigned_warehouse_id: 3, assigned_warehouse_name: 'TST Old Store', warehouse_ids: [3] }
 ];
 beforeEach(() => {
   client.get.mockReset(); client.post.mockReset(); client.put.mockReset();
@@ -32,35 +32,53 @@ beforeEach(() => {
   client.post.mockResolvedValue({ data: { data: {} } });
   localStorage.setItem('user', JSON.stringify({ id: 1, fullName: 'Admin', role: 'Admin' }));
 });
-const open = async () => { render(<AuthProvider><UsersTab /></AuthProvider>); await screen.findByLabelText('Assigned warehouse of Abdimahad'); };
+const open = async () => { render(<AuthProvider><UsersTab /></AuthProvider>); await screen.findByRole('group', { name: 'Stores of Abdimahad' }); };
 
-describe('Users: the assigned warehouse (a Storekeeper works with one store)', () => {
-  it('the list lets the Admin choose the store of an active user, from the stores in use only', async () => {
+describe('Users: the stores a person is responsible for (tick them)', () => {
+  it('shows a tick for each store in use (no inactive store, no truck place), ticked for the stores of the person', async () => {
     await open();
-    const select = screen.getByLabelText('Assigned warehouse of Abdimahad');
-    expect(select).toHaveValue('');
-    expect([...select.querySelectorAll('option')].map((o) => o.textContent)).toEqual(['None', 'Finished Goods Warehouse', 'Distribution Depot']); // no inactive, no truck place
-    expect(screen.getByLabelText('Assigned warehouse of Sagal Abdi')).toHaveValue('1');
-    expect(screen.queryByLabelText('Assigned warehouse of Old Timer')).toBeNull(); // an inactive user is not edited
+    const abdi = screen.getByRole('group', { name: 'Stores of Abdimahad' });
+    expect(within(abdi).getAllByRole('checkbox').map((c) => c.getAttribute('aria-label'))).toEqual(['Finished Goods Warehouse for Abdimahad', 'Distribution Depot for Abdimahad']);
+    expect(within(abdi).getAllByRole('checkbox').every((c) => !c.checked)).toBe(true);
+    const sagal = screen.getByRole('group', { name: 'Stores of Sagal Abdi' });
+    expect(within(sagal).getByLabelText('Finished Goods Warehouse for Sagal Abdi')).toBeChecked();
+    expect(within(sagal).getByLabelText('Distribution Depot for Sagal Abdi')).toBeChecked();
+    expect(screen.queryByRole('group', { name: 'Stores of Old Timer' })).toBeNull(); // an inactive user is not edited
   });
 
-  it('choosing a store saves it for that user and says the user must sign in again', async () => {
+  it('ticking a store adds it to the stores of the person and says he must sign in again', async () => {
     await open();
-    fireEvent.change(screen.getByLabelText('Assigned warehouse of Abdimahad'), { target: { value: '2' } });
-    await waitFor(() => expect(client.put).toHaveBeenCalledWith('/users/10', { assigned_warehouse_id: 2 }));
-    expect(await screen.findByRole('status')).toHaveTextContent('Abdimahad is assigned to Distribution Depot. They must sign in again to see it.');
+    fireEvent.click(screen.getByLabelText('Finished Goods Warehouse for Abdimahad'));
+    await waitFor(() => expect(client.put).toHaveBeenCalledWith('/users/10', { warehouse_ids: [1] }));
+    expect(await screen.findByRole('status')).toHaveTextContent('Abdimahad now works with: Finished Goods Warehouse. They must sign in again to see it.');
   });
 
-  it('None takes the store away', async () => {
+  it('ticking a second store keeps the first: the whole list is sent', async () => {
+    client.get.mockImplementation((url) => {
+      const u = String(url);
+      if (u === '/users') return send(USERS.map((x) => (x.id === 11 ? { ...x, warehouse_ids: [1] } : x)));
+      if (u === '/users/roles') return send(ROLES);
+      if (u === '/warehouses') return send(WH);
+      return send([]);
+    });
     await open();
-    fireEvent.change(screen.getByLabelText('Assigned warehouse of Sagal Abdi'), { target: { value: '' } });
-    await waitFor(() => expect(client.put).toHaveBeenCalledWith('/users/11', { assigned_warehouse_id: null }));
+    fireEvent.click(screen.getByLabelText('Distribution Depot for Sagal Abdi'));
+    await waitFor(() => expect(client.put).toHaveBeenCalledWith('/users/11', { warehouse_ids: [1, 2] }));
+    expect(await screen.findByRole('status')).toHaveTextContent('Sagal Abdi now works with: Finished Goods Warehouse, Distribution Depot.');
   });
 
-  it('shows the message of the server when the store is refused', async () => {
+  it('unticking removes the store, and unticking the last one leaves no store', async () => {
+    await open();
+    fireEvent.click(screen.getByLabelText('Distribution Depot for Sagal Abdi'));
+    await waitFor(() => expect(client.put).toHaveBeenCalledWith('/users/11', { warehouse_ids: [1] }));
+    fireEvent.click(screen.getByLabelText('Finished Goods Warehouse for Sagal Abdi'));
+    await waitFor(() => expect(client.put).toHaveBeenCalledWith('/users/11', { warehouse_ids: [2] }));
+  });
+
+  it('shows the message of the server when a store is refused', async () => {
     client.put.mockRejectedValueOnce({ response: { data: { error: 'This warehouse is not in use: choose an active one' } } });
     await open();
-    fireEvent.change(screen.getByLabelText('Assigned warehouse of Abdimahad'), { target: { value: '1' } });
+    fireEvent.click(screen.getByLabelText('Finished Goods Warehouse for Abdimahad'));
     expect(await screen.findByText('This warehouse is not in use: choose an active one')).toBeInTheDocument();
   });
 
