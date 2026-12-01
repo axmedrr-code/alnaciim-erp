@@ -9,6 +9,7 @@ export default function CustomerImport({ onDone }) {
   const { rows: crew } = useApi('/trucks/crew');
   const reps = (crew || []).filter((u) => u.role_name === 'Sales Rep');
   const [repId, setRepId] = useState('');
+  const [kind, setKind] = useState('customers'); // 'customers' (HNO list) | 'balances' (phone, name, balance)
   const [file, setFile] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
@@ -33,7 +34,7 @@ export default function CustomerImport({ onDone }) {
     form.append('file', file);
     setBusy(true);
     try {
-      const { data } = await client.post('/imports/customers/import', form);
+      const { data } = await client.post(kind === 'balances' ? '/imports/customer-balances/import' : '/imports/customers/import', form);
       setResult(data.data);
       if (onDone) onDone();
     } catch (err) {
@@ -45,10 +46,18 @@ export default function CustomerImport({ onDone }) {
     <form className="stacked-form card" onSubmit={submit} style={{ marginBottom: 14 }} aria-label="Import customers">
       <h3 style={{ gridColumn: '1/-1', marginTop: 0 }}>Import customers from Excel</h3>
       <p className="muted" style={{ gridColumn: '1/-1', margin: 0 }}>
-        The customers of the file become the customers of the salesperson you choose. Columns: HNO, Name, Customer Phone, Guarantor Name, Tel, Status.
-        A company with two places needs one HNO for each place. <button type="button" className="secondary small" onClick={downloadTemplate}>Download the template</button>
+        The customers of the file become the customers of the salesperson you choose.{' '}
+        {kind === 'balances'
+          ? 'Columns: Customer Number (the phone), Customer Name, Balance. New customers get no HNO (Ice and Bottled Water customers have none); each balance becomes one opening-balance invoice (a debt, not a sale). A company with two places needs two different names. If the file has one sheet per salesperson, the sheet with his name is read.'
+          : <>Columns: HNO, Name, Customer Phone, Guarantor Name, Tel, Status. A company with two places needs one HNO for each place. <button type="button" className="secondary small" onClick={downloadTemplate}>Download the template</button></>}
       </p>
       {error && <div className="error-box" role="alert" style={{ gridColumn: '1/-1' }}>{error}</div>}
+      <label>List type
+        <select aria-label="List type" value={kind} onChange={(e) => { setKind(e.target.value); setResult(null); setError(null); }}>
+          <option value="customers">Customers (HNO, Name, Phone…)</option>
+          <option value="balances">Old list: Customer Number (phone), Customer Name, Balance</option>
+        </select>
+      </label>
       <label>Salesperson
         <select aria-label="Salesperson" value={repId} onChange={(e) => setRepId(e.target.value)}>
           <option value="">Select…</option>
@@ -61,10 +70,16 @@ export default function CustomerImport({ onDone }) {
       <div style={{ gridColumn: '1/-1' }}><button className="btn" type="submit" disabled={busy}>{busy ? 'Importing…' : 'Import'}</button></div>
       {result && (
         <div style={{ gridColumn: '1/-1' }} role="status" aria-label="Import result">
+          {result.invoices !== undefined ? (
+            <div className={result.errors_count ? 'warning-box' : 'success-box'}>
+              {result.total} row(s) for {result.sales_rep}: <strong>{result.customers_new}</strong> new customers, <strong>{result.customers_found}</strong> found, <strong>{result.invoices}</strong> opening invoices (total {Number(result.invoice_total).toFixed(2)}), <strong>{result.errors_count}</strong> to check.
+            </div>
+          ) : (
           <div className={result.skipped ? 'warning-box' : 'success-box'}>
             {result.total} row(s) for {result.sales_rep}: <strong>{result.imported}</strong> new, <strong>{result.updated}</strong> updated, <strong>{result.skipped}</strong> not imported
             {result.belongs_to_other_salesperson > 0 && ` (${result.belongs_to_other_salesperson} already belong to another salesperson)`}.
           </div>
+          )}
           {result.errors?.length > 0 && (
             <table className="simple-table" style={{ width: '100%', marginTop: 8 }} aria-label="Rows not imported">
               <thead><tr><th>Row</th><th>HNO</th><th>Name</th><th>Reason</th><th>What to do</th></tr></thead>

@@ -88,8 +88,8 @@ router.get('/debtors', requireRole(...ROLES), asyncHandler(async (req, res) => {
   const { rows } = await pool.query(
     `SELECT c.id, c.name, c.hno, c.phone, SUM(${BALANCE})::float AS owed, MAX(so.order_date) AS last_sale
      FROM sales_orders so JOIN customers c ON c.id = so.customer_id
-     WHERE so.truck_id = $1 AND so.status NOT IN ('pending', 'cancelled', 'reversed')
-     GROUP BY c.id, c.name, c.hno, c.phone HAVING SUM(${BALANCE}) > 0.005 ORDER BY c.name`, [truck.id]);
+     WHERE (so.truck_id = $1 OR (so.is_opening AND c.sales_rep_id = $2)) AND so.status NOT IN ('pending', 'cancelled', 'reversed')
+     GROUP BY c.id, c.name, c.hno, c.phone HAVING SUM(${BALANCE}) > 0.005 ORDER BY c.name`, [truck.id, req.user.id]);
   res.json({ data: rows, error: null });
 }));
 

@@ -66,4 +66,21 @@ describe('Import customers from Excel, for one salesperson', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Import' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('The file has no data rows');
   });
+
+  it('the old list (phone, name, balance) goes to the balances import and its result shows the opening invoices', async () => {
+    client.post.mockResolvedValue({ data: { data: { total: 3, customers_new: 2, customers_found: 1, invoices: 2, invoice_total: 150.5, credits: 1, sales_rep: 'Dhubane', errors_count: 1,
+      errors: [{ row: 4, hno: null, name: 'Mid', reason: 'The balance is negative (-20): the customer was saved, but no opening invoice was made', fix: 'A customer credit is entered by hand' }] } } });
+    await open();
+    fireEvent.change(screen.getByLabelText('List type'), { target: { value: 'balances' } });
+    expect(screen.getByText(/each balance becomes one opening-balance invoice/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Salesperson'), { target: { value: '7' } });
+    fireEvent.change(screen.getByLabelText('Excel file'), { target: { files: [file()] } });
+    fireEvent.click(screen.getByRole('button', { name: 'Import' }));
+    const result = await screen.findByRole('status', { name: 'Import result' });
+    expect(client.post.mock.calls[0][0]).toBe('/imports/customer-balances/import');
+    expect(client.post.mock.calls[0][1].get('sales_rep_id')).toBe('7');
+    expect(result).toHaveTextContent('2 new customers');
+    expect(result).toHaveTextContent('2 opening invoices (total 150.50)');
+    expect(within(result).getByText(/balance is negative/)).toBeInTheDocument();
+  });
 });

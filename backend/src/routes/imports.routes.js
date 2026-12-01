@@ -19,7 +19,9 @@
 const { Router } = require('express');
 const multer = require('multer');
 const XLSX = require('xlsx');
-const { pool } = require('../config/db');
+const { pool, withTransaction } = require('../config/db');
+const { nextHno } = require('../services/hnoService');
+const { postJournalEntry, getAccountByCode, resolveCostCenterId } = require('../services/accountingService');
 const { asyncHandler, ApiError } = require('../utils/asyncHandler');
 const { requireRole } = require('../middleware/auth');
 const { logAudit } = require('../services/auditService');
@@ -221,6 +223,104 @@ router.get('/customers/template', requireRole('Admin', 'Sales Manager'), asyncHa
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   res.setHeader('Content-Disposition', 'attachment; filename="customer-import-template.xlsx"');
   res.send(buffer);
+}));
+
+// ---------------------------------------------------------------------------
+// Customers + what they owe, from the old lists of ONE salesperson. Columns (by header): Customer Number (the customer's phone), Customer Name, Balance.
+// No HNO is given (the Ice and Bottled Water customers have none). A customer of this salesperson with the same name is found (phone completed), otherwise registered (retail, his customer).
+// The balance becomes ONE "opening balance" invoice (no items, is_opening: left out of the sales reports): Dr Accounts Receivable / Cr Retained Earnings.
+// Each row is its own transaction; a customer that already has an opening invoice is never given a second one.
+// ---------------------------------------------------------------------------
+const HEADER_ALIASES = { 'customer number': 'phone', 'customer phone': 'phone', 'phone': 'phone', 'customer name': 'name', 'name': 'name', 'balance': 'balance' };
+// A workbook with one sheet per salesperson (sheets named like them): the sheet of the chosen salesperson is read; otherwise the first sheet.
+function pickSheet(wb, repName) {
+  const n = String(repName).trim().toLowerCase();
+  const hit = wb.SheetNames.find((x) => { const k = x.trim().toLowerCase(); return k && (k === n || n.includes(k) || k.includes(n)); });
+  return hit || wb.SheetNames[0];
+}
+function parseBalanceRows(buffer, repName) {
+  const wb = XLSX.read(buffer, { type: 'buffer' });
+  const sheet = wb.Sheets[pickSheet(wb, repName)];
+  const grid = sheet ? XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '', raw: true }) : [];
+  if (!grid.length) return [];
+  const cols = {};
+  grid[0].forEach((h, i) => { const k = HEADER_ALIASES[String(h).trim().toLowerCase()]; if (k && cols[k] === undefined) cols[k] = i; });
+  if (cols.name === undefined || cols.balance === undefined) throw new ApiError(400, 'The first row must have the columns: Customer Number, Customer Name, Balance');
+  return grid.slice(1).map((r, i) => ({ _row: i + 2, name: String(r[cols.name] ?? '').trim(), phone: cols.phone === undefined ? '' : String(r[cols.phone] ?? '').trim(), balance: r[cols.balance] }))
+    .filter((r) => r.name || r.phone || String(r.balance).trim() !== '');
+}
+
+router.post('/customer-balances/import', requireRole('Admin', 'Sales Manager'), upload.single('file'), asyncHandler(async (req, res) => {
+  if (!req.file) throw new ApiError(400, 'No file uploaded');
+  const id = Number(req.body && req.body.sales_rep_id);
+  const { rows: reps } = Number.isInteger(id) && id > 0
+    ? await pool.query(`SELECT u.id, u.full_name FROM users u JOIN roles r ON r.id = u.role_id WHERE u.id = $1 AND u.is_active AND r.name = 'Sales Rep'`, [id]) : { rows: [] };
+  if (!reps[0]) throw new ApiError(400, 'Choose an active Sales Rep: the customers of the file become his');
+  const rep = reps[0];
+  const rows = parseBalanceRows(req.file.buffer, rep.full_name);
+  if (!rows.length) throw new ApiError(400, 'The file has no data rows');
+
+  const errors = [];
+  const bad = (r, reason, fix) => errors.push({ row: r._row, hno: null, name: r.name || null, reason, fix });
+  const seen = new Set();
+  const stats = { total: rows.length, customers_new: 0, customers_found: 0, invoices: 0, invoice_total: 0, credits: 0 };
+
+  for (const r of rows) {
+    const key = r.name.toLowerCase().replace(/\s+/g, ' ');
+    if (!r.name) { bad(r, 'Missing customer name', 'Write the customer name'); continue; }
+    const text = String(r.balance).replace(/[,$\s]/g, '');
+    const balance = text === '' ? NaN : Number(text);
+    if (!Number.isFinite(balance)) { bad(r, 'The balance is not a number', 'Write the balance as a number, for example 125.50'); continue; }
+    if (seen.has(key)) { bad(r, 'This name is twice in the file', 'Two places of one company need two different names (for example "Name - Hargeysa" and "Name - Burco")'); continue; }
+    seen.add(key);
+    const amount = Math.round(balance * 100) / 100;
+    const phone = r.phone && !/^lama qorin$/i.test(r.phone) ? r.phone.slice(0, 30) : null;
+
+    try {
+      const outcome = await withTransaction(async (client) => {
+        const { rows: found } = await client.query(`SELECT id, phone FROM customers WHERE sales_rep_id = $1 AND lower(regexp_replace(btrim(name), '\\s+', ' ', 'g')) = $2`, [rep.id, key]);
+        if (found.length > 1) return { error: ['This name is already twice in the customers of this salesperson', 'Rename one of them, then import again'] };
+        let customerId, isNew = false;
+        if (found[0]) {
+          customerId = found[0].id;
+          if (phone && !found[0].phone) await client.query('UPDATE customers SET phone = $1 WHERE id = $2', [phone, customerId]);
+        } else {
+          // Customers of the Ice and Bottled Water sales have no HNO (it belongs to the bulk-water accounts): only the internal code.
+          const ins = await client.query(`INSERT INTO customers (code, name, type, phone, status, sales_rep_id) VALUES ($1,$2,'retail',$3,'active',$4) RETURNING id`, [`TMP-${Date.now().toString(36)}${Math.floor(Math.random() * 1e6)}`.slice(0, 20), r.name, phone, rep.id]);
+          customerId = ins.rows[0].id; isNew = true;
+          await client.query('UPDATE customers SET code = $1 WHERE id = $2', [`CUST-${String(customerId).padStart(4, '0')}`, customerId]);
+        }
+        if (amount < 0) return { customerId, isNew, credit: amount };
+        if (amount === 0) return { customerId, isNew };
+        const { rows: has } = await client.query(`SELECT id, total_amount FROM sales_orders WHERE customer_id = $1 AND is_opening AND status NOT IN ('cancelled','reversed')`, [customerId]);
+        if (has[0]) return { customerId, isNew, hasOpening: Number(has[0].total_amount) };
+        const costCenterId = await resolveCostCenterId(client, null, 'CC-SALES');
+        const invoiceHno = await nextHno(client, 'invoice');
+        const orderNumber = `OB-${String(customerId).padStart(6, '0')}-${Date.now().toString(36).toUpperCase()}`;
+        const { rows: so } = await client.query(
+          `INSERT INTO sales_orders (order_number, invoice_hno, customer_id, sale_type, status, payment_status, sales_rep_id, subtotal, total_amount, notes, cost_center_id, is_opening, order_date)
+           VALUES ($1,$2,$3,'credit','delivered','unpaid',$4,$5,$5,$6,$7,true,CURRENT_DATE) RETURNING id`,
+          [orderNumber, invoiceHno, customerId, rep.id, amount, 'Opening balance (imported from the old list)', costCenterId]);
+        const ar = await getAccountByCode(client, '1100');
+        const equity = await getAccountByCode(client, '3900');
+        await postJournalEntry(client, {
+          entryDate: new Date().toISOString().slice(0, 10), description: `Opening balance ${invoiceHno} - ${r.name}`, source: 'system', referenceType: 'sales_order', referenceId: so[0].id, createdBy: req.user.id,
+          lines: [{ accountId: ar.id, debit: amount, credit: 0, customerId, costCenterId }, { accountId: equity.id, debit: 0, credit: amount, costCenterId }]
+        });
+        return { customerId, isNew, invoiced: amount };
+      });
+      if (outcome.error) { bad(r, outcome.error[0], outcome.error[1]); continue; }
+      if (outcome.isNew) stats.customers_new++; else stats.customers_found++;
+      if (outcome.invoiced) { stats.invoices++; stats.invoice_total = Math.round((stats.invoice_total + outcome.invoiced) * 100) / 100; }
+      if (outcome.credit) { stats.credits++; bad(r, `The balance is negative (${outcome.credit}): the customer was saved, but no opening invoice was made`, 'A customer credit is entered by hand (a payment in advance)'); }
+      if (outcome.hasOpening !== undefined) bad(r, `This customer already has an opening balance invoice (${outcome.hasOpening})`, 'Nothing was added; correct it from the customer statement if it is wrong');
+    } catch (err) {
+      bad(r, 'The row could not be saved', 'Check the name, the phone and the balance of this row');
+    }
+  }
+
+  await logAudit(pool, { userId: req.user.id, action: 'CREATE', entityType: 'bulk_import', entityId: null, newValue: { kind: 'customer_balances', sales_rep: rep.full_name, ...stats, errors: errors.length } });
+  res.status(201).json({ data: { ...stats, sales_rep: rep.full_name, errors_count: errors.length, errors }, error: null });
 }));
 
 module.exports = router;

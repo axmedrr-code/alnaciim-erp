@@ -28,7 +28,7 @@ router.get('/cash-summary', requireRole(...PERM.FINANCE), asyncHandler(async (re
     ),
     pool.query(
       `SELECT sale_type, COUNT(*) AS order_count, COALESCE(SUM(total_amount), 0) AS total
-       FROM sales_orders WHERE status NOT IN ('cancelled','reversed') AND order_date BETWEEN $1 AND $2
+       FROM sales_orders WHERE NOT is_opening AND status NOT IN ('cancelled','reversed') AND order_date BETWEEN $1 AND $2
        GROUP BY sale_type`,
       [from, to]
     ),
@@ -101,7 +101,7 @@ router.get('/sales-by-qaade', requireRole(...PERM.SALES_FIN), asyncHandler(async
             COALESCE(SUM(so.total_amount) FILTER (WHERE so.sale_type = 'credit'), 0) AS credit_sales
      FROM qaades q
      LEFT JOIN users u ON u.id = q.collector_id
-     LEFT JOIN sales_orders so ON so.qaade_id = q.id AND so.status NOT IN ('cancelled','reversed') AND so.order_date BETWEEN $1 AND $2
+     LEFT JOIN sales_orders so ON so.qaade_id = q.id AND NOT so.is_opening AND so.status NOT IN ('cancelled','reversed') AND so.order_date BETWEEN $1 AND $2
      GROUP BY q.id, q.qaade_code, q.name, q.area, u.full_name
      ORDER BY total_sales DESC`,
     [from, to]
@@ -118,7 +118,7 @@ router.get('/sales-by-customer', requireRole(...PERM.SALES_FIN), asyncHandler(as
     `SELECT c.id, c.hno, c.code, c.name, c.type, q.name AS qaade_name,
             COUNT(so.id) AS order_count, COALESCE(SUM(so.total_amount), 0) AS total_sales
      FROM customers c
-     JOIN sales_orders so ON so.customer_id = c.id AND so.status NOT IN ('cancelled','reversed') AND so.order_date BETWEEN $1 AND $2
+     JOIN sales_orders so ON so.customer_id = c.id AND NOT so.is_opening AND so.status NOT IN ('cancelled','reversed') AND so.order_date BETWEEN $1 AND $2
      LEFT JOIN qaades q ON q.id = c.qaade_id
      GROUP BY c.id, c.hno, c.code, c.name, c.type, q.name
      ORDER BY total_sales DESC`,
@@ -401,7 +401,7 @@ router.get('/dashboard-summary', asyncHandler(async (req, res) => {
   const [production, lowStock, salesToday, revenueVsCost, downtime, deliveries, maintenanceDue, receivables] = await Promise.all([
     pool.query(`SELECT production_type, SUM(actual_qty) AS total FROM production_batches WHERE start_time::date = CURRENT_DATE AND status = 'completed' GROUP BY production_type`),
     pool.query(`SELECT COUNT(*) AS count FROM stock_levels sl JOIN products p ON p.id = sl.product_id WHERE sl.quantity <= p.reorder_level AND p.reorder_level > 0`),
-    pool.query(`SELECT COUNT(*) AS order_count, COALESCE(SUM(total_amount), 0) AS revenue FROM sales_orders WHERE order_date = CURRENT_DATE AND status NOT IN ('cancelled','reversed')`),
+    pool.query(`SELECT COUNT(*) AS order_count, COALESCE(SUM(total_amount), 0) AS revenue FROM sales_orders WHERE order_date = CURRENT_DATE AND NOT is_opening AND status NOT IN ('cancelled','reversed')`),
     pool.query(`SELECT
                   (SELECT COALESCE(SUM(amount),0) FROM payments WHERE voided_at IS NULL AND payment_date >= DATE_TRUNC('month', CURRENT_DATE)) AS revenue_mtd,
                   (SELECT COALESCE(SUM(amount),0) FROM expenses WHERE voided_at IS NULL AND expense_date >= DATE_TRUNC('month', CURRENT_DATE)) AS cost_mtd`),
