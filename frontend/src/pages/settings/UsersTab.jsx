@@ -36,14 +36,18 @@ export default function UsersTab() {
     }
   }
 
-  async function changeWarehouse(u, value) {
+  // tick / untick one store of a person: the whole list of his stores is sent (the first ticked one stays his main store)
+  async function toggleStore(u, warehouseId, on) {
     setNotice(null); setError(null);
+    const current = (u.warehouse_ids || []).map(Number);
+    const next = on ? [...current, Number(warehouseId)] : current.filter((id) => id !== Number(warehouseId));
     try {
-      await client.put(`/users/${u.id}`, { assigned_warehouse_id: value ? Number(value) : null });
-      setNotice(value ? `${u.full_name} is assigned to ${stores.find((w) => String(w.id) === String(value))?.name || 'the store'}. They must sign in again to see it.` : `${u.full_name} has no store assigned now.`);
+      await client.put(`/users/${u.id}`, { warehouse_ids: next });
+      const names = next.map((id) => stores.find((w) => w.id === id)?.name).filter(Boolean);
+      setNotice(names.length ? `${u.full_name} now works with: ${names.join(', ')}. They must sign in again to see it.` : `${u.full_name} has no store now.`);
       reload();
     } catch (err) {
-      setError(err.response?.data?.error || 'Could not change the assigned warehouse');
+      setError(err.response?.data?.error || 'Could not change the stores');
     }
   }
 
@@ -104,14 +108,21 @@ export default function UsersTab() {
             { key: 'email', header: 'Email' },
             { key: 'role_name', header: 'Role' },
             { key: 'department', header: 'Department' },
-            { key: 'assigned_warehouse_name', header: 'Assigned Warehouse', searchText: (r) => r.assigned_warehouse_name || '', render: (r) => (r.is_active
-              ? (
-                <select aria-label={`Assigned warehouse of ${r.full_name}`} value={r.assigned_warehouse_id ? String(r.assigned_warehouse_id) : ''} onChange={(e) => changeWarehouse(r, e.target.value)} style={{ minWidth: 170 }}>
-                  <option value="">None</option>
-                  {stores.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
-                  {r.assigned_warehouse_id && !stores.some((w) => w.id === r.assigned_warehouse_id) && <option value={r.assigned_warehouse_id}>{r.assigned_warehouse_name} (not in use)</option>}
-                </select>
-              ) : (r.assigned_warehouse_name || '—')) },
+            { key: 'assigned_warehouse_name', header: 'Stores (tick the ones he is responsible for)',
+              searchText: (r) => (r.warehouse_ids || []).map((id) => stores.find((w) => w.id === Number(id))?.name || '').join(' ') || r.assigned_warehouse_name || '',
+              render: (r) => (r.is_active
+                ? (
+                  <div role="group" aria-label={`Stores of ${r.full_name}`} style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 14px', minWidth: 230 }}>
+                    {stores.map((w) => {
+                      const ticked = (r.warehouse_ids || []).map(Number).includes(w.id);
+                      return (
+                        <label key={w.id} style={{ fontWeight: 400, whiteSpace: 'nowrap' }}>
+                          <input type="checkbox" aria-label={`${w.name} for ${r.full_name}`} checked={ticked} onChange={() => toggleStore(r, w.id, !ticked)} /> {w.name}
+                        </label>
+                      );
+                    })}
+                  </div>
+                ) : (r.assigned_warehouse_name || '—')) },
             { key: 'supervisor_name', header: 'Team lead', searchText: (r) => r.supervisor_name || '', render: (r) => (r.role_name === 'Storekeeper' && r.is_active
               ? (
                 <select aria-label={`Team lead of ${r.full_name}`} value={r.supervisor_id ? String(r.supervisor_id) : ''} onChange={(e) => changeLead(r, e.target.value)} style={{ minWidth: 150 }}>

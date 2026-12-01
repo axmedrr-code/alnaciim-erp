@@ -23,7 +23,8 @@ async function lookupUser(id) {
   if (TTL_MS > 0 && hit && now - hit.at < TTL_MS) return hit.row;
   const { rows } = await pool.query(
     `SELECT u.id, u.is_active, u.assigned_warehouse_id, u.password_changed_at, r.name AS role_name,
-            COALESCE((SELECT array_agg(DISTINCT m.assigned_warehouse_id) FROM users m WHERE m.supervisor_id = u.id AND m.is_active AND m.assigned_warehouse_id IS NOT NULL), '{}') AS team_warehouse_ids
+            COALESCE((SELECT array_agg(DISTINCT m.assigned_warehouse_id) FROM users m WHERE m.supervisor_id = u.id AND m.is_active AND m.assigned_warehouse_id IS NOT NULL), '{}') AS team_warehouse_ids,
+            COALESCE((SELECT array_agg(uw.warehouse_id) FROM user_warehouses uw JOIN warehouses w ON w.id = uw.warehouse_id AND w.is_active WHERE uw.user_id = u.id), '{}') AS extra_warehouse_ids
      FROM users u JOIN roles r ON r.id = u.role_id WHERE u.id = $1`,
     [id]
   );
@@ -56,7 +57,7 @@ async function authenticate(req, res, next) {
       return next(new ApiError(401, 'Your password was changed. Please sign in again.'));
     const own = user.assigned_warehouse_id ? Number(user.assigned_warehouse_id) : null;
     // the stores of a team lead: his own and the stores of the people who work under him
-    const warehouseIds = [...new Set([...(own ? [own] : []), ...(user.team_warehouse_ids || []).map(Number)])];
+    const warehouseIds = [...new Set([...(own ? [own] : []), ...(user.extra_warehouse_ids || []).map(Number), ...(user.team_warehouse_ids || []).map(Number)])];
     req.user = { ...payload, role: user.role_name, assignedWarehouseId: own, warehouseIds };
     next();
   } catch (err) {

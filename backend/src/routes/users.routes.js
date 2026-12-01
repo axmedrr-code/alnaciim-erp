@@ -15,7 +15,8 @@ router.param('id', (req, res, next, v) => (/^\d+$/.test(String(v)) && Number(v) 
 
 router.get('/', requireRole('Admin'), asyncHandler(async (req, res) => {
   const { rows } = await pool.query(
-    `SELECT u.id, u.employee_code, u.full_name, u.email, u.department, u.phone, u.is_active, u.assigned_warehouse_id, u.role_id, u.supervisor_id, sup.full_name AS supervisor_name,
+    `SELECT u.id, u.employee_code, u.full_name, u.email, u.department, u.phone, u.is_active, u.assigned_warehouse_id, u.role_id, u.supervisor_id,
+            (SELECT COALESCE(array_agg(DISTINCT x.w), '{}') FROM (SELECT u.assigned_warehouse_id AS w WHERE u.assigned_warehouse_id IS NOT NULL UNION SELECT uw.warehouse_id FROM user_warehouses uw WHERE uw.user_id = u.id) x) AS warehouse_ids, sup.full_name AS supervisor_name,
             r.name AS role_name, w.name AS assigned_warehouse_name
      FROM users u JOIN roles r ON r.id = u.role_id LEFT JOIN warehouses w ON w.id = u.assigned_warehouse_id
      LEFT JOIN users sup ON sup.id = u.supervisor_id
@@ -87,7 +88,18 @@ router.put('/:id', requireRole('Admin'), validate(schemas.userUpdate), asyncHand
       [req.params.id]
     );
     if (!before[0]) throw new ApiError(404, 'User not found');
-    if (req.body.assigned_warehouse_id !== undefined && Number(req.body.assigned_warehouse_id || 0) !== Number(before[0].assigned_warehouse_id || 0)) {
+    // the stores the person is responsible for: the main one stays when it is still ticked, the others are rows of user_warehouses
+    let storeList = null;
+    if (req.body.warehouse_ids !== undefined) {
+      storeList = [...new Set(req.body.warehouse_ids.map(Number))];
+      const current = new Set([before[0].assigned_warehouse_id, ...(await client.query('SELECT warehouse_id FROM user_warehouses WHERE user_id = $1', [before[0].id])).rows.map((r) => r.warehouse_id)].filter(Boolean).map(Number));
+      for (const w of storeList) if (!current.has(w)) await assertAssignableWarehouse(client, w); // a store already worked with is not checked again
+      const main = storeList.includes(Number(before[0].assigned_warehouse_id)) ? Number(before[0].assigned_warehouse_id) : (storeList[0] ?? null);
+      req.body.assigned_warehouse_id = main;
+      if (!updates.some((u) => u.startsWith('assigned_warehouse_id'))) { params.splice(params.length - 1, 0, main); updates.push(`assigned_warehouse_id = $${params.length - 1}`); }
+      storeList = storeList.filter((w) => w !== main);
+    }
+    if (req.body.assigned_warehouse_id !== undefined && storeList === null && Number(req.body.assigned_warehouse_id || 0) !== Number(before[0].assigned_warehouse_id || 0)) {
       await assertAssignableWarehouse(client, req.body.assigned_warehouse_id);
     }
     if (req.body.supervisor_id !== undefined && req.body.supervisor_id !== null) {
@@ -112,6 +124,11 @@ router.put('/:id', requireRole('Admin'), validate(schemas.userUpdate), asyncHand
       params
     );
     await logAudit(client, { userId: req.user.id, action: 'UPDATE', entityType: 'user', entityId: rows[0].id, oldValue: before[0], newValue: rows[0] });
+    if (storeList !== null) {
+      await client.query('DELETE FROM user_warehouses WHERE user_id = $1', [rows[0].id]);
+      for (const w of storeList) await client.query('INSERT INTO user_warehouses (user_id, warehouse_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [rows[0].id, w]);
+      rows[0].warehouse_ids = [rows[0].assigned_warehouse_id, ...storeList].filter(Boolean);
+    }
     invalidateUser(rows[0].id);
     // the stores of a team lead depend on his people: his cached scope is dropped when one of them changes
     for (const lead of new Set([before[0].supervisor_id, rows[0].supervisor_id])) if (lead) invalidateUser(lead);

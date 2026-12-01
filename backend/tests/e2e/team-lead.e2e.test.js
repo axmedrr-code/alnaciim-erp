@@ -75,5 +75,31 @@ const { start } = require('./harness');
   await api('admin', 'PUT', `/users/${U.m1.id}`, { supervisor_id: null }); await api('admin', 'PUT', `/users/${U.m2.id}`, { supervisor_id: null });
   rep('With the team dissolved the lead is alone again', JSON.stringify(await stockSeen('lead')) === JSON.stringify([S1]));
 
+  // ---------- ticking several stores for one Storekeeper (no team needed)
+  const stores = async (who) => ((await api(who, 'GET', '/auth/me')).d.warehouseIds || []).slice().sort((x, y) => x - y);
+  r = await api('cash', 'PUT', `/users/${U.other.id}`, { warehouse_ids: [S4, S1] }); rep('Only the Admin ticks the stores of a person (403)', r.s === 403, `[${r.s}]`);
+  r = await api('admin', 'PUT', `/users/${U.other.id}`, { warehouse_ids: [S4, S1, S2] });
+  rep('The Admin ticks three stores: the main store stays, the others are added', r.s === 200 && r.d.assigned_warehouse_id === S4 && [...r.d.warehouse_ids].sort((x, y) => x - y).join() === [S1, S2, S4].sort((x, y) => x - y).join(), `[${r.s}] ${r.e} ${JSON.stringify(r.d)}`);
+  rep('...he works with all three at once (/auth/me and the stock he sees)', JSON.stringify(await stores('other')) === JSON.stringify([S1, S2, S4].sort((x, y) => x - y)) && JSON.stringify(await stockSeen('other')) === JSON.stringify([S1, S2, S4].sort((x, y) => x - y)));
+  r = await api('other', 'POST', '/inventory/movements', { product_id: BOT, warehouse_id: S1, movement_type: 'IN', quantity: 2, reference_type: 'adjustment' }); rep('...and records a movement in a ticked store', r.s === 201, `[${r.s}] ${r.e}`);
+  r = await api('other', 'POST', '/inventory/movements', { product_id: BOT, warehouse_id: S3, movement_type: 'IN', quantity: 2, reference_type: 'adjustment' }); rep('...not in a store that is not ticked (403)', r.s === 403, `[${r.s}]`);
+  r = await api('admin', 'GET', '/users'); const orow = (r.d || []).find((u) => u.id === U.other.id);
+  rep('The users list gives all the stores of each person', r.s === 200 && orow && [...orow.warehouse_ids].sort((x, y) => x - y).join() === [S1, S2, S4].sort((x, y) => x - y).join(), `[${r.s}] ${JSON.stringify(orow && orow.warehouse_ids)}`);
+  r = await api('admin', 'PUT', `/users/${U.other.id}`, { warehouse_ids: [S1, S2] });
+  rep('Unticking the main store: the first ticked one becomes the main store', r.s === 200 && r.d.assigned_warehouse_id === S1 && JSON.stringify(await stores('other')) === JSON.stringify([S1, S2].sort((x, y) => x - y)), `[${r.s}] ${r.e} ${JSON.stringify(r.d)}`);
+  const WOFF2 = (await q(`insert into warehouses (code, name, type, is_active) values ('TST-TLD-OFF','TST closed store','general', false) on conflict (code) do update set is_active=false returning id`))[0].id;
+  r = await api('admin', 'PUT', `/users/${U.other.id}`, { warehouse_ids: [S1, WOFF2] }); rep('An inactive store cannot be ticked (400)', r.s === 400 && /not in use/.test(r.e || ''), `[${r.s}] ${r.e}`);
+  r = await api('admin', 'PUT', `/users/${U.other.id}`, { warehouse_ids: [] });
+  rep('Unticking everything leaves the person with no store', r.s === 200 && r.d.assigned_warehouse_id === null && (await stores('other')).length === 0 && (await stockSeen('other')).length === 0, `[${r.s}] ${r.e}`);
+  await api('admin', 'PUT', `/users/${U.other.id}`, { warehouse_ids: [S4] });
+  rep('Back to one store: the account is as before', JSON.stringify(await stores('other')) === JSON.stringify([S4]));
+  // a store that is closed later is no longer a store of the person
+  await api('admin', 'PUT', `/users/${U.other.id}`, { warehouse_ids: [S4, S2] });
+  await q('update warehouses set is_active = false where id = $1', [S2]);
+  const closed = await api('admin', 'PUT', `/users/${U.other.id}`, { full_name: 'E2E tld other' }); // the update drops what the server remembers of him
+  rep('A store that was closed is not offered any more', closed.s === 200 && JSON.stringify(await stores('other')) === JSON.stringify([S4]), JSON.stringify(await stores('other')));
+  await q('update warehouses set is_active = true where id = $1', [S2]);
+  await api('admin', 'PUT', `/users/${U.other.id}`, { warehouse_ids: [S4] });
+
   await finish();
 })().catch((e) => { console.log('ERR', String(e.stack || e.message).replace(/postgres(ql)?:\/\/\S+/gi, '<url>')); process.exit(1); });
