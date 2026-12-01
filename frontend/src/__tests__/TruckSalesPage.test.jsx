@@ -102,6 +102,56 @@ describe('Truck Sales page (Driver and Sales Rep)', () => {
     expect(screen.getByLabelText('Cartons')).toHaveValue(2);
   });
 
+  it('a discount on the whole sale: the total follows it, the limit is shown, and it is sent', async () => {
+    client.get.mockImplementation((url) => { const u = String(url); if (u === '/truck-sales/my-truck') return send({ ...TRUCK, max_discount_pct: 10 }); return null; });
+    client.get.mockImplementation((url) => {
+      const u = String(url);
+      if (u === '/truck-sales/my-truck') return send({ ...TRUCK, max_discount_pct: 10 });
+      if (u.startsWith('/truck-sales/customers')) return send([CUSTOMER]);
+      return send([]);
+    });
+    await open();
+    await pickCustomer();
+    fillCartons('5'); // 5 x $20 = $100
+    const field = screen.getByLabelText('Discount');
+    expect(field).toHaveAttribute('placeholder', 'Up to $10.00 (10%)');
+    fireEvent.change(field, { target: { value: '8' } });
+    expect(screen.getByLabelText('Total')).toHaveTextContent('$92.00');
+    expect(screen.getByText('List $100.00 − discount $8.00')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save cash sale' }));
+    await waitFor(() => expect(client.post).toHaveBeenCalledWith('/retail/sales', expect.objectContaining({ discount: 8, items: [{ product_id: 5, quantity: 5 }] })));
+  });
+
+  it('a discount over the limit is refused on the screen and nothing is sent', async () => {
+    await open();
+    await pickCustomer();
+    fillCartons('5');
+    fireEvent.change(screen.getByLabelText('Discount'), { target: { value: '10.5' } });
+    expect(screen.getByRole('alert')).toHaveTextContent('The discount can be at most $10.00 (10% of the sale).');
+    fireEvent.click(screen.getByRole('button', { name: 'Save cash sale' }));
+    expect(await screen.findAllByText('The discount can be at most $10.00 (10% of the sale).')).not.toHaveLength(0);
+    expect(client.post).not.toHaveBeenCalled();
+  });
+
+  it('without a discount the sale is sent as before (no discount field in the request)', async () => {
+    await open();
+    await pickCustomer();
+    fillCartons('2');
+    fireEvent.click(screen.getByRole('button', { name: 'Save cash sale' }));
+    await waitFor(() => expect(client.post).toHaveBeenCalled());
+    expect(client.post.mock.calls[0][1]).not.toHaveProperty('discount');
+  });
+
+  it('shows the message of the server when the discount is refused', async () => {
+    client.post.mockRejectedValueOnce({ response: { data: { error: 'A discount of more than 10% of the sale ($10.00) is not allowed from a truck' } } });
+    await open();
+    await pickCustomer();
+    fillCartons('5');
+    fireEvent.change(screen.getByLabelText('Discount'), { target: { value: '10' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save cash sale' }));
+    expect(await screen.findByText(/more than 10% of the sale/)).toBeInTheDocument();
+  });
+
   it('refuses to save a sale without a customer', async () => {
     await open();
     fillCartons('1');

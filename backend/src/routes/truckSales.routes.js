@@ -4,7 +4,7 @@ const { asyncHandler, ApiError } = require('../utils/asyncHandler');
 const { requireRole } = require('../middleware/auth');
 const { nextHno } = require('../services/hnoService');
 const { logAudit } = require('../services/auditService');
-const { CREW_ROLES, findCrewTruck } = require('../utils/crewTruck');
+const { CREW_ROLES, findCrewTruck, crewMaxDiscountPct } = require('../utils/crewTruck');
 
 // Truck Sales: what the crew of a truck (the Driver and the Sales Rep) needs on the road. The sale itself is POST /retail/sales and the
 // collection is POST /billing/payments (both guarded for the crew: own truck, list price, own customers); this router adds what they need
@@ -34,7 +34,7 @@ router.get('/my-truck', requireRole(...ROLES), asyncHandler(async (req, res) => 
   const stock = truck.cargo_warehouse_id ? (await pool.query(
     `SELECT p.id AS product_id, p.sku, p.name, p.unit, p.unit_price::float AS unit_price, sl.quantity::float AS quantity
      FROM stock_levels sl JOIN products p ON p.id = sl.product_id JOIN categories pc ON pc.id = p.category_id AND pc.name = 'Bottled Water' WHERE sl.warehouse_id = $1 AND sl.quantity > 0 ORDER BY p.name`, [truck.cargo_warehouse_id])).rows : [];
-  res.json({ data: { truck: { id: truck.id, plate_number: truck.plate_number, cargo_warehouse_id: truck.cargo_warehouse_id, driver_name: truck.driver_name, salesman_name: truck.salesman_name }, stock }, error: null });
+  res.json({ data: { truck: { id: truck.id, plate_number: truck.plate_number, cargo_warehouse_id: truck.cargo_warehouse_id, driver_name: truck.driver_name, salesman_name: truck.salesman_name }, stock, max_discount_pct: crewMaxDiscountPct() }, error: null });
 }));
 
 // ------------------------------------------------------------------ the customer: find one, or register a new one on the spot

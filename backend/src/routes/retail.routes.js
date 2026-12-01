@@ -25,7 +25,7 @@ const { buildRetailCustomerSearch } = require('../services/retailCustomerSearch'
 const router = Router();
 
 const RECORD_SALE_ROLES = ['Admin', 'Sales Manager', 'Cashier'];
-const { CREW_ROLES, isCrew, requireCrewTruck } = require('../utils/crewTruck');
+const { CREW_ROLES, isCrew, requireCrewTruck, crewMaxDiscountPct } = require('../utils/crewTruck');
 
 // The only two departments this module ever touches — Bulk Water never
 // appears here. Adding a future retail department is a one-line addition.
@@ -145,12 +145,14 @@ router.post('/sales', requireRole(...RECORD_SALE_ROLES, ...CREW_ROLES), asyncHan
 
   // The crew of a truck (the Driver and the Sales Rep) sell only the cartons on their own truck, at the list price, without discount or tax.
   const crewTruck = isCrew(req.user) ? await requireCrewTruck(req.user) : null;
+  let crewDiscount = 0; // the discount of a sale from a truck: already inside the lines, so the order itself carries none
   if (crewTruck) {
     if (dept.key !== 'bottled_water') throw new ApiError(400, 'Only bottled water cartons are sold from a truck');
     if (!crewTruck.cargo_warehouse_id || Number(warehouse_id) !== Number(crewTruck.cargo_warehouse_id)) {
       throw new ApiError(403, 'You can only sell the cartons on your own truck');
     }
-    if (Number(discount || 0) !== 0 || Number(tax || 0) !== 0) throw new ApiError(400, 'A sale from a truck is at the list price: no discount or tax');
+    if (Number(tax || 0) !== 0) throw new ApiError(400, 'A sale from a truck has no tax');
+    if (!Number.isFinite(Number(discount || 0)) || Number(discount || 0) < 0) throw new ApiError(400, 'The discount cannot be negative');
     const { rows: prices } = await pool.query('SELECT id, name, unit_price FROM products WHERE id = ANY($1::int[])', [items.map((it) => Number(it.product_id)).filter(Number.isInteger)]);
     items = items.map((it) => {
       const p = prices.find((x) => x.id === Number(it.product_id));
@@ -158,6 +160,21 @@ router.post('/sales', requireRole(...RECORD_SALE_ROLES, ...CREW_ROLES), asyncHan
       if (!(Number(p.unit_price) > 0)) throw new ApiError(400, `${p.name} has no list price: ask the Sales Manager to set it`);
       return { product_id: p.id, quantity: it.quantity, unit_price: Number(p.unit_price) }; // the price comes from the list, never from the phone
     });
+    // A discount on the whole sale, up to a limit. It is spread over the lines (each line keeps its own discount), so the invoice, the reports and the ledger agree.
+    const asked = Math.round(Number(discount || 0) * 100) / 100;
+    if (asked > 0) {
+      const lineTotals = items.map((it) => Number(it.quantity) * it.unit_price);
+      const saleTotal = lineTotals.reduce((n, v) => n + v, 0);
+      const maxPct = crewMaxDiscountPct();
+      if (asked > saleTotal * maxPct / 100 + 1e-9) throw new ApiError(400, `A discount of more than ${maxPct}% of the sale ($${(saleTotal * maxPct / 100).toFixed(2)}) is not allowed from a truck`);
+      let left = asked;
+      items = items.map((it, i) => {
+        const part = i === items.length - 1 ? left : Math.min(left, Math.round((asked * lineTotals[i] / saleTotal) * 100) / 100);
+        left = Math.round((left - part) * 100) / 100;
+        return { ...it, discount: part };
+      });
+      crewDiscount = asked;
+    }
   }
 
   const result = await withTransaction(async (client) => {
@@ -180,7 +197,7 @@ router.post('/sales', requireRole(...RECORD_SALE_ROLES, ...CREW_ROLES), asyncHan
     }
 
     const order = await createSalesOrderFromItems(client, {
-      customerId: customer_id, deliveryDate: null, items, discount, tax, deliveryFee: 0, notes,
+      customerId: customer_id, deliveryDate: null, items, discount: crewTruck ? 0 : discount, tax, deliveryFee: 0, notes: crewDiscount > 0 ? `${notes ? notes + ' · ' : ''}Truck discount $${crewDiscount.toFixed(2)}` : notes,
       saleType: payment_type, cashPaymentMethod: cash_payment_method || 'cash',
       costCenterIdInput: null, projectId: null,
       actorId: req.user.id, actorRole: req.user.role

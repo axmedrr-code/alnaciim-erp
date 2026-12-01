@@ -29,7 +29,7 @@ export default function TruckSalesPage() {
           <div className="tabs" role="tablist">
             {TABS.map(([key, label]) => <button key={key} role="tab" aria-selected={tab === key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>{label}</button>)}
           </div>
-          {tab === 'sell' && <SellTab truck={truck} stock={info.stock} onSold={refresh} />}
+          {tab === 'sell' && <SellTab truck={truck} stock={info.stock} maxDiscountPct={info.max_discount_pct} onSold={refresh} />}
           {tab === 'collect' && <CollectTab tick={tick} onCollected={refresh} />}
           {tab === 'today' && <TodayTab tick={tick} />}
         </>
@@ -38,7 +38,8 @@ export default function TruckSalesPage() {
   );
 }
 
-function SellTab({ truck, stock, onSold }) {
+function SellTab({ truck, stock, onSold, maxDiscountPct = 10 }) {
+  const [discount, setDiscount] = useState('');
   const [customer, setCustomer] = useState(null);
   const [text, setText] = useState('');
   const [debounced, setDebounced] = useState('');
@@ -55,6 +56,11 @@ function SellTab({ truck, stock, onSold }) {
 
   const priceOf = (id) => Number(stock.find((s) => s.product_id === Number(id))?.unit_price || 0);
   const total = lines.reduce((n, l) => n + priceOf(l.product_id) * Number(l.quantity || 0), 0);
+  // a discount on the whole sale, up to a share of it (the server checks it again)
+  const discountGiven = Math.max(0, Number(discount) || 0);
+  const discountMax = Math.round(total * maxDiscountPct) / 100;
+  const discountOver = discountGiven > discountMax + 1e-9;
+  const payable = Math.max(0, total - discountGiven);
   const update = (i, patch) => setLines((prev) => prev.map((l, idx) => (idx === i ? { ...l, ...patch } : l)));
 
   async function register(e) {
@@ -67,14 +73,16 @@ function SellTab({ truck, stock, onSold }) {
   async function save(e) {
     e.preventDefault(); setError(null); setDone(null);
     if (!customer) { setError('Choose or register the customer first.'); return; }
+    if (discountOver) { setError(`The discount can be at most ${money(discountMax)} (${maxDiscountPct}% of the sale).`); return; }
     setBusy(true);
     try {
       const { data } = await client.post('/retail/sales', {
         customer_id: customer.id, department: 'bottled_water', warehouse_id: truck.cargo_warehouse_id, payment_type: paymentType, cash_payment_method: 'cash',
-        items: lines.map((l) => ({ product_id: Number(l.product_id), quantity: Number(l.quantity) }))
+        items: lines.map((l) => ({ product_id: Number(l.product_id), quantity: Number(l.quantity) })),
+        ...(discountGiven > 0 ? { discount: discountGiven } : {})
       });
       setDone(`${paymentType === 'cash' ? 'Cash' : 'Credit'} sale saved: ${data.data.invoice_hno || data.data.order_number} · ${money(data.data.total_amount)} · ${customer.name}`);
-      setCustomer(null); setText(''); setLines([{ product_id: '', quantity: '' }]); onSold();
+      setCustomer(null); setText(''); setLines([{ product_id: '', quantity: '' }]); setDiscount(''); onSold();
     } catch (err) { setError(errText(err, 'Could not save the sale')); } finally { setBusy(false); }
   }
 
@@ -136,7 +144,12 @@ function SellTab({ truck, stock, onSold }) {
           </div>
         ))}
         <button type="button" className="secondary" onClick={() => setLines((p) => [...p, { product_id: '', quantity: '' }])}>+ Add product</button>
-        <div style={{ margin: '12px 0 8px', fontSize: 22, fontWeight: 700 }} aria-label="Total">{money(total)}</div>
+        <label style={{ display: 'block', marginTop: 12 }}>Discount ($)
+          <input aria-label="Discount" type="number" min="0" step="0.01" inputMode="decimal" placeholder={`Up to ${money(discountMax)} (${maxDiscountPct}%)`} value={discount} onChange={(e) => setDiscount(e.target.value)} style={{ width: '100%', boxSizing: 'border-box' }} />
+        </label>
+        {discountOver && <div className="error-box" role="alert" style={{ marginTop: 6 }}>The discount can be at most {money(discountMax)} ({maxDiscountPct}% of the sale).</div>}
+        {discountGiven > 0 && !discountOver && <div className="muted" style={{ marginTop: 6 }}>List {money(total)} − discount {money(discountGiven)}</div>}
+        <div style={{ margin: '12px 0 8px', fontSize: 22, fontWeight: 700 }} aria-label="Total">{money(payable)}</div>
         <div role="radiogroup" aria-label="Payment type" style={{ display: 'flex', gap: 16, marginBottom: 12 }}>
           <label style={{ fontWeight: 400 }}><input type="radio" name="pt" checked={paymentType === 'cash'} onChange={() => setPaymentType('cash')} /> Cash</label>
           <label style={{ fontWeight: 400 }}><input type="radio" name="pt" checked={paymentType === 'credit'} onChange={() => setPaymentType('credit')} /> Credit</label>
