@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useApi } from '../../components/useApi';
 import Table from '../../components/Table';
 import client from '../../api/client';
@@ -12,6 +12,9 @@ export default function UsersTab() {
   const EMPTY = { employee_code: '', full_name: '', email: '', password: '', role_id: '', department: '', assigned_warehouse_id: '' };
   const [form, setForm] = useState(EMPTY);
   const [notice, setNotice] = useState(null);
+  const [shown, setShown] = useState({}); // userId -> the stores ticked, shown at once while the save is on its way
+  useEffect(() => { setShown({}); }, [rows]);
+  const storesOf = (u) => shown[u.id] ?? (u.warehouse_ids || []).map(Number);
   // the stores a person can be assigned to: the ones in use (not the inactive ones, not the stock places of the trucks)
   const stores = (warehouses || []).filter((w) => w.is_active && !/^TRK-/.test(w.code || '') && w.location !== 'On the truck');
   const [showForm, setShowForm] = useState(false);
@@ -39,14 +42,16 @@ export default function UsersTab() {
   // tick / untick one store of a person: the whole list of his stores is sent (the first ticked one stays his main store)
   async function toggleStore(u, warehouseId, on) {
     setNotice(null); setError(null);
-    const current = (u.warehouse_ids || []).map(Number);
+    const current = storesOf(u);
     const next = on ? [...current, Number(warehouseId)] : current.filter((id) => id !== Number(warehouseId));
+    setShown((x) => ({ ...x, [u.id]: next }));
     try {
       await client.put(`/users/${u.id}`, { warehouse_ids: next });
       const names = next.map((id) => stores.find((w) => w.id === id)?.name).filter(Boolean);
       setNotice(names.length ? `${u.full_name} now works with: ${names.join(', ')}. They must sign in again to see it.` : `${u.full_name} has no store now.`);
       reload();
     } catch (err) {
+      setShown((x) => { const c = { ...x }; delete c[u.id]; return c; }); // back to what is saved
       setError(err.response?.data?.error || 'Could not change the stores');
     }
   }
@@ -98,8 +103,11 @@ export default function UsersTab() {
         </form>
       )}
 
-      {notice && <div className="success-box" role="status">{notice}</div>}
-      {!showForm && error && <div className="error-box">{error}</div>}
+      {/* fixed in a corner, so a message never moves the list under the pointer */}
+      <div style={{ position: 'fixed', right: 20, bottom: 20, zIndex: 50, maxWidth: 420, display: 'grid', gap: 8 }}>
+        {notice && <div className="success-box" role="status" style={{ margin: 0 }}>{notice}</div>}
+        {!showForm && error && <div className="error-box" role="alert" style={{ margin: 0 }}>{error}</div>}
+      </div>
       <div className="card">
         <Table
           columns={[
@@ -114,7 +122,7 @@ export default function UsersTab() {
                 ? (
                   <div role="group" aria-label={`Stores of ${r.full_name}`} style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 14px', minWidth: 230 }}>
                     {stores.map((w) => {
-                      const ticked = (r.warehouse_ids || []).map(Number).includes(w.id);
+                      const ticked = storesOf(r).includes(w.id);
                       return (
                         <label key={w.id} style={{ fontWeight: 400, whiteSpace: 'nowrap' }}>
                           <input type="checkbox" aria-label={`${w.name} for ${r.full_name}`} checked={ticked} onChange={() => toggleStore(r, w.id, !ticked)} /> {w.name}

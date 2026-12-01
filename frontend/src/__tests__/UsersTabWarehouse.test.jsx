@@ -67,12 +67,52 @@ describe('Users: the stores a person is responsible for (tick them)', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('Sagal Abdi now works with: Finished Goods Warehouse, Distribution Depot.');
   });
 
-  it('unticking removes the store, and unticking the last one leaves no store', async () => {
+  it('unticking removes the store', async () => {
     await open();
     fireEvent.click(screen.getByLabelText('Distribution Depot for Sagal Abdi'));
     await waitFor(() => expect(client.put).toHaveBeenCalledWith('/users/11', { warehouse_ids: [1] }));
+  });
+
+  it('unticking the last store leaves no store', async () => {
+    client.get.mockImplementation((url) => {
+      const u = String(url);
+      if (u === '/users') return send(USERS.map((x) => (x.id === 11 ? { ...x, warehouse_ids: [1] } : x)));
+      if (u === '/users/roles') return send(ROLES);
+      if (u === '/warehouses') return send(WH);
+      return send([]);
+    });
+    await open();
     fireEvent.click(screen.getByLabelText('Finished Goods Warehouse for Sagal Abdi'));
-    await waitFor(() => expect(client.put).toHaveBeenCalledWith('/users/11', { warehouse_ids: [2] }));
+    await waitFor(() => expect(client.put).toHaveBeenCalledWith('/users/11', { warehouse_ids: [] }));
+    expect(await screen.findByRole('status')).toHaveTextContent('Sagal Abdi has no store now.');
+  });
+
+  it('a tick shows at once, before the server has answered (the list does not jump)', async () => {
+    let answer;
+    client.put.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+    await open();
+    const tick = screen.getByLabelText('Finished Goods Warehouse for Abdimahad');
+    expect(tick).not.toBeChecked();
+    fireEvent.click(tick);
+    expect(screen.getByLabelText('Finished Goods Warehouse for Abdimahad')).toBeChecked(); // at once
+    expect(screen.queryByRole('status')).toBeNull(); // the message comes when the save is done
+    answer({ data: { data: {} } });
+    expect(await screen.findByRole('status')).toHaveTextContent('Abdimahad now works with');
+  });
+
+  it('a refused tick goes back to what is saved', async () => {
+    client.put.mockRejectedValueOnce({ response: { data: { error: 'This warehouse is not in use: choose an active one' } } });
+    await open();
+    fireEvent.click(screen.getByLabelText('Finished Goods Warehouse for Abdimahad'));
+    expect(await screen.findByText('This warehouse is not in use: choose an active one')).toBeInTheDocument();
+    expect(screen.getByLabelText('Finished Goods Warehouse for Abdimahad')).not.toBeChecked();
+  });
+
+  it('the messages are in a fixed corner, so they never push the list down', async () => {
+    await open();
+    fireEvent.click(screen.getByLabelText('Finished Goods Warehouse for Abdimahad'));
+    const message = await screen.findByRole('status');
+    expect(message.parentElement).toHaveStyle({ position: 'fixed' });
   });
 
   it('shows the message of the server when a store is refused', async () => {
