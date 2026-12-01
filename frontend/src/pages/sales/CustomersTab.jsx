@@ -3,6 +3,7 @@ import { useApi } from '../../components/useApi';
 import Table from '../../components/Table';
 import client from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
+import CustomerImport from './CustomerImport';
 
 const EMPTY_FORM = { code: '', name: '', type: 'retail', phone: '', city: '', qaade_id: '', business_line: '' };
 const PAGE_SIZE = 25;
@@ -78,6 +79,7 @@ function ActivityModal({ customerId, onClose }) {
 export default function CustomersTab() {
   const { user } = useAuth();
   const canEdit = ['Admin', 'Sales Manager'].includes(user?.role);
+  const [showImport, setShowImport] = useState(false);
   // The company has ~14,000 customers: the list is searched and shown one page at a time.
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -123,8 +125,10 @@ export default function CustomersTab() {
     <div>
       <div className="toolbar">
         {canEdit && <button className="btn" onClick={() => setShowForm((s) => !s)}>{showForm ? 'Cancel' : '+ New Customer'}</button>}
+        {canEdit && <button className="btn secondary" onClick={() => setShowImport((s) => !s)}>{showImport ? 'Close import' : 'Import from Excel'}</button>}
         <input aria-label="Search customers" placeholder="Search by name, code, HNO or phone…" value={search} onChange={(e) => setSearch(e.target.value)} style={{ minWidth: 280 }} />
       </div>
+      {canEdit && showImport && <CustomerImport onDone={() => reload && reload()} />}
       {error && !showForm && <div className="error-box">{error}</div>}
 
       {showForm && (
