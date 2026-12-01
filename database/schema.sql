@@ -1853,3 +1853,7 @@ CREATE TABLE IF NOT EXISTS user_warehouses (
   PRIMARY KEY (user_id, warehouse_id)
 );
 CREATE INDEX IF NOT EXISTS idx_user_warehouses_wh ON user_warehouses (warehouse_id);
+
+-- 050_opening_invoice (see migrations/050_opening_invoice.sql)
+ALTER TABLE sales_orders ADD COLUMN IF NOT EXISTS is_opening BOOLEAN NOT NULL DEFAULT false;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_sales_orders_opening_customer ON sales_orders (customer_id) WHERE is_opening AND status NOT IN ('cancelled','reversed');

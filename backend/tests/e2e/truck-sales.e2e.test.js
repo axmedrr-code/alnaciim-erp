@@ -170,5 +170,10 @@ const { start } = require('./harness');
   rep('A discount over two lines adds up to the amount given (to the cent)', r.s === 201 && Math.round(lines2.reduce((n, l) => n + Number(l.discount), 0) * 100) === 101, `[${r.s}] ${r.e} ${JSON.stringify(lines2)}`);
   const disc0 = await sale('rep', { customer_id: CU2, items: [{ product_id: BOT, quantity: 1 }], discount: 0 }); rep('A discount of 0 is an ordinary sale', disc0.s === 201 && Number(disc0.d.total_amount) === 20, `[${disc0.s}] ${disc0.e}`);
 
+  // an opening balance (imported from the old list) of a customer of his is a debt he sees too
+  await q(`insert into sales_orders (order_number, invoice_hno, customer_id, sale_type, status, payment_status, sales_rep_id, subtotal, total_amount, is_opening) values ($1,$2,$3,'credit','delivered','unpaid',$4,77,77,true)`, [`OB-TST-${sfx}`.slice(0, 30), `TST-OB-${sfx}`.slice(0, 30), CU2, U.rep.id]);
+  r = await api('rep', 'GET', '/truck-sales/debtors'); rep('The opening balance of his customer (77) is in his debtors', r.s === 200 && r.d.some((d) => d.id === CU2 && d.owed >= 77), `[${r.s}] ${JSON.stringify(r.d)}`);
+  r = await api('drv2', 'GET', '/truck-sales/debtors'); rep('...and not in the debtors of another truck', r.s === 200 && !r.d.some((d) => d.id === CU2));
+
   await finish();
 })().catch((e) => { console.log('ERR', String(e.stack || e.message).replace(/postgres(ql)?:\/\/\S+/gi, '<url>')); process.exit(1); });
