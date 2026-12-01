@@ -60,6 +60,15 @@ async function start(prefix, accounts, opts = {}) {
     let j = {}; try { j = await r.json(); } catch (_) {}
     return { s: r.status, b: j, d: j.data, e: j.error };
   };
+  // A file upload (multipart): fields are plain text, file = { name, buffer }.
+  const upload = async (who, p, fields, file) => {
+    const fd = new FormData();
+    for (const [k, v] of Object.entries(fields || {})) fd.append(k, String(v));
+    fd.append('file', new Blob([file.buffer]), file.name);
+    const r = await fetch(`http://localhost:${PORT}/api/v1${p}`, { method: 'POST', headers: { Authorization: 'Bearer ' + tok[who] }, body: fd });
+    let j = {}; try { j = await r.json(); } catch (_) {}
+    return { s: r.status, b: j, d: j.data, e: j.error };
+  };
   // Inventory / ledger integrity helpers shared by all suites.
   const gl = async () => { const g = (await q('select coalesce(sum(debit),0)::numeric(14,2) d, coalesce(sum(credit),0)::numeric(14,2) c from journal_lines'))[0]; return Number(g.d) === Number(g.c); };
   const stock = async (pid, wid) => Number((await q('select coalesce(sum(quantity),0) n from stock_levels where product_id=$1 and warehouse_id=$2', [pid, wid]))[0].n);
@@ -77,7 +86,7 @@ async function start(prefix, accounts, opts = {}) {
     process.exit(pass === total ? 0 : 1);
   };
   const raw = async (method, p, body, headers = {}) => { const r = await fetch(`http://localhost:${PORT}/api/v1${p}`, { method, headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers }, body: body ? JSON.stringify(body) : undefined }); let j = {}; try { j = await r.json(); } catch (_) {} return { s: r.status, b: j, d: j.data, e: j.error }; };
-  return { api, raw, secret: SECRET, jwt, q, pool, U, rep, finish, gl, stock, ledgerMatches };
+  return { api, upload, raw, secret: SECRET, jwt, q, pool, U, rep, finish, gl, stock, ledgerMatches };
 }
 
 module.exports = { start };

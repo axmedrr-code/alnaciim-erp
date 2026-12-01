@@ -103,6 +103,14 @@ router.post('/customers/import', requireRole('Admin', 'Sales Manager'), upload.s
   const rows = parseWorkbook(req.file.buffer);
   if (!rows.length) throw new ApiError(400, 'The file has no data rows');
 
+  // The customers of this file belong to one salesperson (his customers: he finds only them on Truck Sales). Optional: without it nothing changes.
+  let owner = null;
+  if (req.body && req.body.sales_rep_id) {
+    const id = Number(req.body.sales_rep_id);
+    const { rows: reps } = Number.isInteger(id) ? await pool.query(`SELECT u.id, u.full_name FROM users u JOIN roles r ON r.id = u.role_id WHERE u.id = $1 AND u.is_active AND r.name = 'Sales Rep'`, [id]) : { rows: [] };
+    if (!reps[0]) throw new ApiError(400, 'The salesperson must be an active Sales Rep');
+    owner = reps[0];
+  }
   const errors = [];
   const candidates = [];
 
@@ -112,7 +120,7 @@ router.post('/customers/import', requireRole('Admin', 'Sales Manager'), upload.s
     candidates.push(row);
   }
 
-  let imported = 0, updated = 0;
+  let imported = 0, updated = 0, otherRep = 0;
 
   // Each row is its own statement/round-trip (no shared transaction) so a
   // failure on one row — a stray DB constraint, a bad value — can't roll back
@@ -124,19 +132,28 @@ router.post('/customers/import', requireRole('Admin', 'Sales Manager'), upload.s
       // by immutable HNO with one round-trip. The upsert handles a concurrent
       // insert race without ever changing HNO or duplicating the customer.
       const { rows: updatedRows } = await pool.query(
-        `UPDATE customers SET name = $1, phone = $2, guarantor_name = $3, guarantor_phone = $4, status = $5 WHERE hno = $6 RETURNING id`,
-        [row.name, row.customer_phone || null, row.guarantor_name || null, row.guarantor_phone || null, status, row.hno]
+        `UPDATE customers SET name = $1, phone = $2, guarantor_name = $3, guarantor_phone = $4, status = $5, sales_rep_id = COALESCE($7::int, sales_rep_id)
+         WHERE hno = $6 AND ($7::int IS NULL OR sales_rep_id IS NULL OR sales_rep_id = $7::int) RETURNING id`,
+        [row.name, row.customer_phone || null, row.guarantor_name || null, row.guarantor_phone || null, status, row.hno, owner ? owner.id : null]
       );
       if (updatedRows[0]) {
         updated++;
         continue;
       }
+      if (owner) {
+        const { rows: existing } = await pool.query('SELECT c.id, u.full_name AS rep_name FROM customers c LEFT JOIN users u ON u.id = c.sales_rep_id WHERE c.hno = $1', [row.hno]);
+        if (existing[0]) {
+          otherRep++;
+          errors.push(errorRow(row, `This HNO already belongs to another salesperson (${existing[0].rep_name || 'another'})`, 'A company with two places has one HNO for each place: give this place its own HNO in the file, or move the customer to the other salesperson.'));
+          continue;
+        }
+      }
 
       const { rows: insertedRows } = await pool.query(
-        `INSERT INTO customers (code, hno, name, type, phone, guarantor_name, guarantor_phone, status)
-         VALUES ($1,$2,$3,'retail',$4,$5,$6,$7)
+        `INSERT INTO customers (code, hno, name, type, phone, guarantor_name, guarantor_phone, status, sales_rep_id)
+         VALUES ($1,$2,$3,'retail',$4,$5,$6,$7,$8)
          ON CONFLICT (hno) DO NOTHING RETURNING id`,
-        [row.hno, row.hno, row.name, row.customer_phone || null, row.guarantor_name || null, row.guarantor_phone || null, status]
+        [row.hno, row.hno, row.name, row.customer_phone || null, row.guarantor_name || null, row.guarantor_phone || null, status, owner ? owner.id : null]
       );
       if (insertedRows[0]) {
         const customerId = insertedRows[0].id;
@@ -146,8 +163,9 @@ router.post('/customers/import', requireRole('Admin', 'Sales Manager'), upload.s
         // Another import may have inserted this HNO between the UPDATE and
         // INSERT. Re-read/update it as a normal customer refresh.
         const { rows: racedUpdate } = await pool.query(
-          `UPDATE customers SET name = $1, phone = $2, guarantor_name = $3, guarantor_phone = $4, status = $5 WHERE hno = $6 RETURNING id`,
-          [row.name, row.customer_phone || null, row.guarantor_name || null, row.guarantor_phone || null, status, row.hno]
+          `UPDATE customers SET name = $1, phone = $2, guarantor_name = $3, guarantor_phone = $4, status = $5, sales_rep_id = COALESCE($7::int, sales_rep_id)
+           WHERE hno = $6 AND ($7::int IS NULL OR sales_rep_id IS NULL OR sales_rep_id = $7::int) RETURNING id`,
+          [row.name, row.customer_phone || null, row.guarantor_name || null, row.guarantor_phone || null, status, row.hno, owner ? owner.id : null]
         );
         if (!racedUpdate[0]) throw new Error('Customer HNO conflict could not be resolved');
         updated++;
@@ -160,12 +178,12 @@ router.post('/customers/import', requireRole('Admin', 'Sales Manager'), upload.s
 
   await logAudit(pool, {
     userId: req.user.id, action: 'CREATE', entityType: 'bulk_import', entityId: null,
-    newValue: { total: rows.length, imported, updated, errors: errors.length }
+    newValue: { total: rows.length, imported, updated, errors: errors.length, sales_rep: owner ? owner.full_name : null }
   });
 
   res.status(201).json({
     data: {
-      total: rows.length, imported, updated, skipped: errors.length,
+      total: rows.length, imported, updated, skipped: errors.length, belongs_to_other_salesperson: otherRep, sales_rep: owner ? owner.full_name : null,
       errors_count: errors.length,
       errors
     },
