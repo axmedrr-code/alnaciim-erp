@@ -51,9 +51,30 @@ function ProductionReport() {
   );
 }
 
+// Rows made by the automated tests (E2E, TST, UAT workflow ...) are hidden unless the user asks for them, so a real sale is not lost among them.
+const TEST_NAME = /^(E2E|TST|UATWF|WSEP|PWB)\b/i;
+const isTestRow = (row, fields) => fields.some((f) => TEST_NAME.test(String(row[f] || '').trim()));
+function useTestFilter(rows, fields) {
+  const [showTest, setShowTest] = useState(false);
+  const all = rows || null;
+  const shown = all && !showTest ? all.filter((r) => !isTestRow(r, fields)) : all;
+  const hidden = all && shown ? all.length - shown.length : 0;
+  return { showTest, setShowTest, shown, hidden };
+}
+function TestDataSwitch({ filter }) {
+  return (
+    <label style={{ fontWeight: 400, display: 'inline-flex', gap: 6, alignItems: 'center', marginLeft: 12 }}>
+      <input type="checkbox" checked={filter.showTest} onChange={(e) => filter.setShowTest(e.target.checked)} /> Show test data (E2E, TST…)
+      {!filter.showTest && filter.hidden > 0 && <span className="muted">· {filter.hidden} hidden</span>}
+    </label>
+  );
+}
+
 function SalesReport() {
   const [dateRange, setDateRange] = useState(defaultDateRange());
-  const { rows } = useApi(`/reports/sales?from=${dateRange.from}&to=${dateRange.to}`, [dateRange.from, dateRange.to]);
+  const { rows: allRows } = useApi(`/reports/sales?from=${dateRange.from}&to=${dateRange.to}`, [dateRange.from, dateRange.to]);
+  const testFilter = useTestFilter(allRows, ['product_name', 'customer_name', 'sales_rep_name']);
+  const rows = testFilter.shown;
   const columns = [
     { key: 'product_name', header: 'Product' },
     { key: 'customer_name', header: 'Customer' },
@@ -63,7 +84,7 @@ function SalesReport() {
   ];
   return (
     <div>
-      <div className="toolbar"><DateFilterBar value={dateRange} onChange={setDateRange} columns={columns} rows={rows || []} title="Sales Report" /></div>
+      <div className="toolbar"><DateFilterBar value={dateRange} onChange={setDateRange} columns={columns} rows={rows || []} title="Sales Report" /><TestDataSwitch filter={testFilter} /></div>
       <div className="card">
         <Table columns={columns} rows={rows} searchable searchPlaceholder="Search sales…" sortable pageSize={15} />
       </div>
@@ -162,7 +183,9 @@ function DebtorsReport() {
 
 function SalesByQaadeReport() {
   const [dateRange, setDateRange] = useState(defaultDateRange());
-  const { rows } = useApi(`/reports/sales-by-qaade?from=${dateRange.from}&to=${dateRange.to}`, [dateRange.from, dateRange.to]);
+  const { rows: allRows } = useApi(`/reports/sales-by-qaade?from=${dateRange.from}&to=${dateRange.to}`, [dateRange.from, dateRange.to]);
+  const testFilter = useTestFilter(allRows, ['name', 'collector_name']);
+  const rows = testFilter.shown;
   const columns = [
     { key: 'qaade_code', header: 'Code' },
     { key: 'name', header: 'Qaade' },
@@ -175,7 +198,7 @@ function SalesByQaadeReport() {
   ];
   return (
     <div>
-      <div className="toolbar"><DateFilterBar value={dateRange} onChange={setDateRange} columns={columns} rows={rows || []} title="Sales by Qaade" /></div>
+      <div className="toolbar"><DateFilterBar value={dateRange} onChange={setDateRange} columns={columns} rows={rows || []} title="Sales by Qaade" /><TestDataSwitch filter={testFilter} /></div>
       <div className="card">
         <Table columns={columns} rows={rows} emptyText="No qaades set up yet." searchable sortable />
       </div>
@@ -185,7 +208,9 @@ function SalesByQaadeReport() {
 
 function SalesByCustomerReport() {
   const [dateRange, setDateRange] = useState(defaultDateRange());
-  const { rows } = useApi(`/reports/sales-by-customer?from=${dateRange.from}&to=${dateRange.to}`, [dateRange.from, dateRange.to]);
+  const { rows: allRows } = useApi(`/reports/sales-by-customer?from=${dateRange.from}&to=${dateRange.to}`, [dateRange.from, dateRange.to]);
+  const testFilter = useTestFilter(allRows, ['name']);
+  const rows = testFilter.shown;
   const columns = [
     { key: 'hno', header: 'HNO', render: (r) => r.hno || '—' },
     { key: 'name', header: 'Customer' },
@@ -196,7 +221,7 @@ function SalesByCustomerReport() {
   ];
   return (
     <div>
-      <div className="toolbar"><DateFilterBar value={dateRange} onChange={setDateRange} columns={columns} rows={rows || []} title="Sales by Customer" /></div>
+      <div className="toolbar"><DateFilterBar value={dateRange} onChange={setDateRange} columns={columns} rows={rows || []} title="Sales by Customer" /><TestDataSwitch filter={testFilter} /></div>
       <div className="card">
         <Table columns={columns} rows={rows} emptyText="No sales recorded yet." searchable searchPlaceholder="Search customers…" sortable pageSize={10} />
       </div>
