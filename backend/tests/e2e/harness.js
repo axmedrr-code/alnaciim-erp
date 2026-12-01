@@ -5,6 +5,7 @@
 //   minted for that throwaway process, so no password is ever used.
 require('dotenv').config({ path: require('path').join(__dirname, '../../.env') });
 const crypto = require('crypto');
+const { withSchema } = require('./testSchema');
 const { spawn } = require('child_process');
 const path = require('path');
 const jwt = require('jsonwebtoken');
@@ -13,7 +14,7 @@ const { Pool } = require('pg');
 const { registerAccountCleanup } = require('./accountCleanup');
 
 async function start(prefix, accounts, opts = {}) {
-  const DB = process.env.TEST_DATABASE_URL;
+  const DB = process.env.TEST_DATABASE_URL && withSchema(process.env.TEST_DATABASE_URL); // in the test schema when TEST_DATABASE_SCHEMA is set
   if (!DB) { console.log('refusing: set TEST_DATABASE_URL to an isolated test database'); process.exit(1); }
   const u = new URL(DB);
   const host = u.hostname.toLowerCase();

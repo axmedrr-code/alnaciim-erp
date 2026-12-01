@@ -12,7 +12,7 @@ const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 const { Pool } = require('pg');
 
-const DB = process.env.TEST_DATABASE_URL;
+const DB = process.env.TEST_DATABASE_URL && require('../e2e/testSchema').withSchema(process.env.TEST_DATABASE_URL); // in the test schema when TEST_DATABASE_SCHEMA is set
 if (!DB) { console.log('refusing: set TEST_DATABASE_URL to an isolated test database'); process.exit(1); }
 const parsedDbUrl = new URL(DB);
 const host = parsedDbUrl.hostname.toLowerCase();

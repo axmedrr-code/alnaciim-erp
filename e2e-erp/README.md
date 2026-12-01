@@ -29,6 +29,24 @@ npx playwright test tests/auth.spec.js      # one file
 npx playwright show-report                  # HTML report (screenshots and traces of failures)
 ```
 
+## Keep the tests away from the working data (own schema)
+
+The same Neon TEST database is also used for real work and UAT. The tests create, change and reset data (test users, trucks, stores, stock), so they
+must not run in the schema that holds that work (`public`). Give them a schema of their own **inside the same database** (no extra database needed):
+
+```powershell
+# once: creates the schema "e2e" with the project schema and seed (does nothing if it exists; never touches "public")
+cd backend
+node src/scripts/create-test-schema.js e2e
+
+# every run (the backend tests and this suite): the same variables as above, plus
+$env:TEST_DATABASE_SCHEMA = 'e2e'
+```
+
+With `TEST_DATABASE_SCHEMA` set, the tests, the backend they start and the global setup/teardown use `search_path=e2e`; "public" is never read or changed.
+Without it nothing changes (the old behaviour). `public` is refused as a value. When the project schema changes (a new migration), drop the
+test schema (`DROP SCHEMA e2e CASCADE`) and create it again.
+
 `lib/guard.js` refuses to run unless the database host is `localhost` or `*.neon.tech`, is not Railway, and equals
 `TEST_DATABASE_EXPECT_HOST`. It never reads `DATABASE_URL`.
 Ports 4000 and 5173 must be free (stop any dev servers first).
