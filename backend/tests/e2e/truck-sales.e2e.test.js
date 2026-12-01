@@ -99,7 +99,7 @@ const { start } = require('./harness');
   r = await sale('rep', { warehouse_id: C2 }); rep('...nor from another truck (403)', r.s === 403);
   r = await sale('drv2', { warehouse_id: C1 }); rep('The other truck\'s driver cannot sell from truck 1 (403)', r.s === 403);
   r = await sale('rep', { department: 'ice', items: [{ product_id: ICE, quantity: 1 }] }); rep('Only bottled water is sold from a truck (400)', r.s === 400);
-  r = await sale('rep', { discount: 5 }); rep('No discount from the truck (400)', r.s === 400);
+  r = await sale('rep', { discount: 50 }); rep('A discount over the limit (50% of the sale) is refused (400)', r.s === 400 && /more than 10%/.test(r.e || ''), `[${r.s}] ${r.e}`);
   r = await sale('rep', { tax: 2 }); rep('No tax from the truck (400)', r.s === 400);
   r = await sale('rep', { items: [{ product_id: BOT, quantity: 500 }] }); rep('More than the truck carries is refused with the item, the truck and the numbers (400)', r.s === 400 && /Insufficient stock of .* in Truck .*requested 500, available 27/.test(r.e || ''), `[${r.s}] ${r.e}`);
   r = await sale('rep', { customer_id: CICE }); rep('A customer of the Ice business is refused (400)', r.s === 400 && /registered as a Ice customer/.test(r.e || ''), `[${r.s}] ${r.e}`);
@@ -144,6 +144,31 @@ const { start } = require('./harness');
   rep('General ledger still balanced', await gl());
   const bad = Number((await q(`select count(*) n from sales_orders where truck_id is not null and (select count(*) from payments where sales_order_id = sales_orders.id and amount < 0) > 0`))[0].n);
   rep('No negative payment on any truck sale', bad === 0);
+
+  // ---------- a discount on the whole sale, up to 10% of the sale at the list price
+  const meta = await api('rep', 'GET', '/truck-sales/my-truck'); rep('The screen is told the limit of the discount (10%)', meta.s === 200 && meta.d.max_discount_pct === 10, `[${meta.s}]`);
+  await api('admin', 'POST', '/inventory/movements', { product_id: BOT, warehouse_id: C1, movement_type: 'IN', quantity: 20, reference_type: 'adjustment' }); // the truck has cartons again
+  const BOT2 = await mkP('TSLB2', BWC, 'TST TSL Bottle B', 15); // a second product on the truck (stock placed in the stock place of the truck)
+  await api('admin', 'POST', '/inventory/movements', { product_id: BOT2, warehouse_id: C1, movement_type: 'IN', quantity: 10, reference_type: 'adjustment' });
+  const stockBefore = await stock(BOT, C1);
+  r = await sale('rep', { customer_id: CU2, items: [{ product_id: BOT, quantity: 2 }], discount: 4.01 }); rep('4.01 of $40 (just over 10%) is refused (400)', r.s === 400 && /more than 10%/.test(r.e || ''), `[${r.s}] ${r.e}`);
+  r = await sale('rep', { customer_id: CU2, items: [{ product_id: BOT, quantity: 2 }], discount: -1 }); rep('A negative discount is refused (400)', r.s === 400, `[${r.s}] ${r.e}`);
+  r = await sale('rep', { customer_id: CU2, items: [{ product_id: BOT, quantity: 2 }], discount: 'abc' }); rep('A discount that is not a number is refused (400)', r.s === 400, `[${r.s}]`);
+  r = await sale('rep', { customer_id: CU2, items: [{ product_id: BOT, quantity: 2 }], tax: 1 }); rep('Tax is still refused from a truck (400)', r.s === 400, `[${r.s}]`);
+  rep('...nothing was sold by the refusals', (await stock(BOT, C1)) === stockBefore);
+  r = await sale('rep', { customer_id: CU2, items: [{ product_id: BOT, quantity: 2 }], discount: 3 }); const DS = r.d || {};
+  rep('A sale of 2 cartons ($40) with a discount of $3 is saved: total $37', r.s === 201 && Number(DS.total_amount) === 37, `[${r.s}] ${r.e}`);
+  const ord = (await q('select discount, subtotal, total_amount, notes from sales_orders where id = $1', [DS.id]))[0];
+  const lines = await q('select discount, subtotal from sales_order_items where sales_order_id = $1', [DS.id]);
+  rep('The discount sits in the line, the order carries none, and the note says it', Number(ord.discount) === 0 && lines.length === 1 && Number(lines[0].discount) === 3 && Number(lines[0].subtotal) === 37 && /Truck discount \$3\.00/.test(ord.notes || ''), JSON.stringify([ord, lines]));
+  rep('Two cartons left the truck', (await stock(BOT, C1)) === stockBefore - 2);
+  const rp = await api('sales', 'GET', '/reports/sales'); const rl = (rp.d || []).filter((x) => x.customer_name && x.customer_name.includes('Customer 2'));
+  rep('The Sales Report counts the sale after the discount ($37)', rp.s === 200 && rl.some((x) => Number(x.revenue) === 37), `[${rp.s}] ${JSON.stringify(rl)}`);
+  // two products: the discount is spread over the lines and adds up exactly
+  r = await sale('drv', { customer_id: CU2, items: [{ product_id: BOT, quantity: 1 }, { product_id: BOT2, quantity: 1 }], discount: 1.01 }); const DS2 = r.d || {};
+  const lines2 = await q('select discount from sales_order_items where sales_order_id = $1 order by id', [DS2.id]);
+  rep('A discount over two lines adds up to the amount given (to the cent)', r.s === 201 && Math.round(lines2.reduce((n, l) => n + Number(l.discount), 0) * 100) === 101, `[${r.s}] ${r.e} ${JSON.stringify(lines2)}`);
+  const disc0 = await sale('rep', { customer_id: CU2, items: [{ product_id: BOT, quantity: 1 }], discount: 0 }); rep('A discount of 0 is an ordinary sale', disc0.s === 201 && Number(disc0.d.total_amount) === 20, `[${disc0.s}] ${disc0.e}`);
 
   await finish();
 })().catch((e) => { console.log('ERR', String(e.stack || e.message).replace(/postgres(ql)?:\/\/\S+/gi, '<url>')); process.exit(1); });

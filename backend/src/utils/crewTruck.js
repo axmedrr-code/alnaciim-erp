@@ -3,6 +3,8 @@ const { ApiError } = require('./asyncHandler');
 
 // The crew of a truck: the driver (trucks.assigned_driver_id) and the salesman (trucks.assigned_salesman_id) riding with it.
 const CREW_ROLES = ['Driver', 'Sales Rep'];
+// The most the crew of a truck may take off a sale (a percentage of the sale at the list price); the Sales Manager sets it with CREW_MAX_DISCOUNT_PCT.
+const crewMaxDiscountPct = () => { const v = Number(process.env.CREW_MAX_DISCOUNT_PCT); return Number.isFinite(v) && v >= 0 && v <= 100 ? v : 10; };
 const isCrew = (user) => CREW_ROLES.includes(user && user.role);
 
 // The active truck this person rides on, with the stock place of its cartons. Null when none is assigned.
@@ -21,4 +23,4 @@ async function requireCrewTruck(user, client = pool) {
   return truck;
 }
 
-module.exports = { CREW_ROLES, isCrew, findCrewTruck, requireCrewTruck };
+module.exports = { crewMaxDiscountPct, CREW_ROLES, isCrew, findCrewTruck, requireCrewTruck };

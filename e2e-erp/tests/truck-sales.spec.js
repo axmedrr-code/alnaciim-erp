@@ -134,3 +134,24 @@ test('each user finds only his own customers, by name or by phone number', async
   await find.fill(walkIn.slice(0, 12)); // and by name
   await expect(page.getByRole('button', { name: new RegExp(walkIn) })).toBeVisible();
 });
+
+test('the Sales Rep gives a discount on the sale, within the limit; over the limit is refused', async ({ page }) => {
+  await loginOk(page, 'rep');
+  await page.getByLabel('Find a customer').fill(walkIn);
+  await page.getByRole('button', { name: new RegExp(walkIn) }).click();
+  await page.getByLabel('Product', { exact: true }).selectOption({ index: 1 });
+  await page.getByLabel('Cartons', { exact: true }).fill('2'); // 2 x $25 = $50: up to $5.00 (10%)
+  await expect(page.getByLabel('Discount')).toHaveAttribute('placeholder', 'Up to $5.00 (10%)');
+  await page.getByLabel('Discount').fill('6');
+  await expect(page.getByRole('alert')).toContainText('at most $5.00');
+  await page.getByLabel('Discount').fill('4');
+  await expect(page.getByLabel('Total')).toHaveText('$46.00');
+  await page.getByRole('button', { name: 'Save cash sale' }).click();
+  await expect(page.getByRole('status')).toContainText('Cash sale saved');
+  await expect(page.getByRole('status')).toContainText('$46.00');
+  const [o] = await query(`select so.total_amount, so.discount, (select sum(soi.discount) from sales_order_items soi where soi.sales_order_id = so.id) line_discount
+                           from sales_orders so join customers c on c.id = so.customer_id where c.name = $1 order by so.id desc limit 1`, [walkIn]);
+  expect(Number(o.total_amount)).toBe(46);
+  expect(Number(o.discount)).toBe(0); // the discount is in the line
+  expect(Number(o.line_discount)).toBe(4);
+});
