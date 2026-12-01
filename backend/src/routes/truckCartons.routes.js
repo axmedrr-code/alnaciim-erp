@@ -8,6 +8,8 @@ const { logAudit } = require('../services/auditService');
 // Bottled water (cartons) on a truck. Each truck has its own stock place, a warehouse "Truck <plate> (cartons)" (trucks.cargo_warehouse_id):
 // loading moves cartons from the store to it, a sale from the truck is an ordinary Retail sale that takes cartons from it, and the return
 // moves what the Storekeeper counts back to the store. "On the truck" is therefore always the real stock of that place, never a guess.
+const { storeIds, canUseStore } = require('../utils/storeScope');
+
 const router = Router();
 
 const LOAD_ROLES = ['Admin', 'Storekeeper'];
@@ -26,7 +28,7 @@ const num = (v) => Number(v || 0);
 // A Storekeeper works with the loads of their own store only (like every other Storekeeper screen).
 function ownStore(req, warehouseId) {
   if (req.user.role !== 'Storekeeper') return;
-  if (!req.user.assignedWarehouseId || Number(warehouseId) !== req.user.assignedWarehouseId) {
+  if (!canUseStore(req.user, warehouseId)) {
     throw new ApiError(403, 'Storekeepers may only load and receive trucks for their assigned warehouse');
   }
 }
@@ -107,8 +109,8 @@ router.get('/', requireRole(...VIEW_ROLES), asyncHandler(async (req, res) => {
   if (status !== 'all') { params.push(status); where.push(`l.status = $${params.length}`); }
   if (status === 'returned') where.push(`l.returned_at >= now() - interval '14 days'`);
   if (req.user.role === 'Storekeeper') {
-    if (!req.user.assignedWarehouseId) return res.json({ data: [], error: null });
-    params.push(req.user.assignedWarehouseId); where.push(`l.source_warehouse_id = $${params.length}`);
+    if (!storeIds(req.user).length) return res.json({ data: [], error: null });
+    params.push(storeIds(req.user)); where.push(`l.source_warehouse_id = ANY($${params.length}::int[])`);
   }
   const { rows } = await pool.query(`${LOAD_SELECT} ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY l.loaded_at DESC LIMIT 100`, params);
   const client = await pool.connect();
@@ -121,9 +123,9 @@ router.get('/unresolved', requireRole(...VIEW_ROLES), asyncHandler(async (req, r
   const params = [KIND_CATEGORY[kind], kind];
   let scope = '';
   if (req.user.role === 'Storekeeper') {
-    if (!req.user.assignedWarehouseId) return res.json({ data: [], error: null });
-    params.push(req.user.assignedWarehouseId);
-    scope = `AND EXISTS (SELECT 1 FROM truck_carton_loads l WHERE l.truck_id = t.id AND l.kind = $2 AND l.source_warehouse_id = $3)`;
+    if (!storeIds(req.user).length) return res.json({ data: [], error: null });
+    params.push(storeIds(req.user));
+    scope = `AND EXISTS (SELECT 1 FROM truck_carton_loads l WHERE l.truck_id = t.id AND l.kind = $2 AND l.source_warehouse_id = ANY($3::int[]))`;
   }
   const { rows } = await pool.query(
     `SELECT t.id AS truck_id, t.plate_number, p.id AS product_id, p.name AS product_name, sl.quantity::float AS quantity

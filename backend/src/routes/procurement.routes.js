@@ -10,6 +10,8 @@ const { postJournalEntry, getAccountByCode, reverseJournalEntry, resolveCostCent
 const { logAudit } = require('../services/auditService');
 const { nextRef, audit: procAudit } = require('../services/procurementService');
 
+const { canUseStore } = require('../utils/storeScope');
+
 const router = Router();
 
 const INVENTORY_ACCOUNT_CODE = { raw_material: '1200', finished_good: '1210', spare_part: '1220' };
@@ -138,7 +140,7 @@ router.delete('/purchase-orders/:id', requireRole('Admin', 'Procurement Officer'
 // posts stock IN, and rolls the PO status to partially_received or received.
 router.post('/purchase-orders/:id/receive', requireRole('Admin', 'Procurement Officer', 'Storekeeper'), validate(schemas.purchaseOrderReceive), asyncHandler(async (req, res) => {
   const { items, warehouse_id, notes, delivery_note_no } = req.body; // items: [{ purchase_item_id, quantity_received, condition }]
-  if (req.user.role === 'Storekeeper' && (!req.user.assignedWarehouseId || Number(warehouse_id) !== req.user.assignedWarehouseId))
+  if (req.user.role === 'Storekeeper' && !canUseStore(req.user, warehouse_id))
     throw new ApiError(403, 'Storekeepers may only receive goods into their assigned warehouse');
 
   const result = await withTransaction(async (client) => {

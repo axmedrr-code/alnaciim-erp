@@ -8,16 +8,18 @@ const schemas = require('../validation/schemas');
 const { logAudit } = require('../services/auditService');
 const { PERM } = require('../middleware/permissions');
 
+const { storeIds, canUseStore } = require('../utils/storeScope');
+
 const router = Router();
 
 // Storekeepers only see their own assigned warehouse. A Storekeeper without one sees nothing; asking for another warehouse is 403.
 function storekeeperScope(req) {
   if (req.user.role !== 'Storekeeper') return null;
-  const wh = req.user.assignedWarehouseId;
-  if (!wh) return { none: true };
+  const ids = storeIds(req.user);
+  if (!ids.length) return { none: true };
   const asked = req.query.warehouse_id;
-  if (asked && Number(asked) !== wh) throw new ApiError(403, 'Storekeepers may only view stock in their assigned warehouse');
-  return { warehouseId: wh };
+  if (asked && !ids.includes(Number(asked))) throw new ApiError(403, 'Storekeepers may only view stock in their assigned warehouse');
+  return { warehouseIds: asked ? [Number(asked)] : ids };
 }
 
 router.get('/stock-levels', requireRole(...PERM.INVENTORY_VIEW), asyncHandler(async (req, res) => {
@@ -26,7 +28,7 @@ router.get('/stock-levels', requireRole(...PERM.INVENTORY_VIEW), asyncHandler(as
   if (scope && scope.none) return res.json({ data: [], error: null });
   const conditions = [];
   const params = [];
-  if (scope) { params.push(scope.warehouseId); conditions.push(`sl.warehouse_id = $${params.length}`); }
+  if (scope) { params.push(scope.warehouseIds); conditions.push(`sl.warehouse_id = ANY($${params.length}::int[])`); }
   else if (warehouse_id) { params.push(warehouse_id); conditions.push(`sl.warehouse_id = $${params.length}`); }
   if (product_id) { params.push(product_id); conditions.push(`sl.product_id = $${params.length}`); }
   const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
@@ -64,9 +66,9 @@ router.get('/low-stock', requireRole(...PERM.INVENTORY_VIEW), asyncHandler(async
      )
      LEFT JOIN stock_levels sl ON sl.product_id = p.id AND sl.warehouse_id = w.id
      WHERE p.is_active = true AND COALESCE(sl.quantity, 0) <= p.reorder_level AND p.reorder_level > 0
-       AND ($1::int IS NULL OR w.id = $1::int)
+       AND ($1::int[] IS NULL OR w.id = ANY($1::int[]))
      ORDER BY (COALESCE(sl.quantity, 0) - p.reorder_level) ASC`,
-    [scope ? scope.warehouseId : null]
+    [scope ? scope.warehouseIds : null]
   );
   res.json({ data: rows, error: null });
 }));
@@ -78,7 +80,7 @@ router.get('/movements', requireRole(...PERM.INVENTORY_VIEW), asyncHandler(async
   const conditions = [];
   const params = [];
   if (product_id) { params.push(product_id); conditions.push(`sm.product_id = $${params.length}`); }
-  if (scope) { params.push(scope.warehouseId); conditions.push(`sm.warehouse_id = $${params.length}`); }
+  if (scope) { params.push(scope.warehouseIds); conditions.push(`sm.warehouse_id = ANY($${params.length}::int[])`); }
   else if (warehouse_id) { params.push(warehouse_id); conditions.push(`sm.warehouse_id = $${params.length}`); }
   if (movement_type) { params.push(movement_type); conditions.push(`sm.movement_type = $${params.length}`); }
   if (from) { params.push(from); conditions.push(`sm.created_at >= $${params.length}`); }
@@ -101,7 +103,7 @@ router.get('/movements', requireRole(...PERM.INVENTORY_VIEW), asyncHandler(async
 
 router.post('/movements', requireRole('Admin', 'Inventory Manager', 'Storekeeper'), validate(schemas.stockMovementCreate), asyncHandler(async (req, res) => {
   const { product_id, warehouse_id, movement_type, quantity, reference_type, reference_id, notes } = req.body;
-  if (req.user.role === 'Storekeeper' && (!req.user.assignedWarehouseId || Number(warehouse_id) !== req.user.assignedWarehouseId)) {
+  if (req.user.role === 'Storekeeper' && !canUseStore(req.user, warehouse_id)) {
     throw new ApiError(403, 'Storekeepers may only record movements for their assigned warehouse');
   }
 
@@ -115,9 +117,9 @@ router.post('/movements', requireRole('Admin', 'Inventory Manager', 'Storekeeper
 }));
 
 router.get('/stock-counts', requireRole('Admin', 'Inventory Manager', 'Storekeeper', 'Operation Manager'), asyncHandler(async (req, res) => {
-  if (req.user.role === 'Storekeeper' && !req.user.assignedWarehouseId) return res.json({ data: [], error: null });
-  const params = req.user.role === 'Storekeeper' ? [req.user.assignedWarehouseId] : [];
-  const scope = req.user.role === 'Storekeeper' ? 'WHERE c.warehouse_id=$1' : '';
+  if (req.user.role === 'Storekeeper' && !storeIds(req.user).length) return res.json({ data: [], error: null });
+  const params = req.user.role === 'Storekeeper' ? [storeIds(req.user)] : [];
+  const scope = req.user.role === 'Storekeeper' ? 'WHERE c.warehouse_id = ANY($1::int[])' : '';
   const { rows } = await pool.query(
     `SELECT c.*,p.sku,p.name AS product_name,p.unit,w.name AS warehouse_name,
             maker.full_name AS counted_by_name,approver.full_name AS decided_by_name
@@ -130,7 +132,7 @@ router.get('/stock-counts', requireRole('Admin', 'Inventory Manager', 'Storekeep
 
 router.post('/stock-counts', requireRole('Admin', 'Inventory Manager', 'Storekeeper'), validate(schemas.stockCountCreate), asyncHandler(async (req, res) => {
   const { product_id, warehouse_id, counted_quantity, reason, notes } = req.body;
-  if (req.user.role === 'Storekeeper' && (!req.user.assignedWarehouseId || Number(warehouse_id) !== req.user.assignedWarehouseId))
+  if (req.user.role === 'Storekeeper' && !canUseStore(req.user, warehouse_id))
     throw new ApiError(403, 'Storekeepers may only count stock in their assigned warehouse');
   let created;
   try {
@@ -194,8 +196,7 @@ router.post('/stock-counts/:id/decision', requireRole('Admin', 'Inventory Manage
 
 router.post('/transfer', requireRole('Admin', 'Inventory Manager', 'Storekeeper'), validate(schemas.stockTransferCreate), asyncHandler(async (req, res) => {
   const { product_id, from_warehouse_id, to_warehouse_id, quantity, notes } = req.body;
-  if (req.user.role === 'Storekeeper' && (!req.user.assignedWarehouseId ||
-      Number(from_warehouse_id) !== req.user.assignedWarehouseId || Number(to_warehouse_id) !== req.user.assignedWarehouseId)) {
+  if (req.user.role === 'Storekeeper' && (!canUseStore(req.user, from_warehouse_id) || Number(from_warehouse_id) !== Number(to_warehouse_id))) {
     throw new ApiError(403, 'Storekeepers may only transfer stock within their assigned warehouse; request a manager for inter-warehouse transfers');
   }
 

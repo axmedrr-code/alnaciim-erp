@@ -156,6 +156,24 @@ describe('Truck cartons: which trucks can be loaded', () => {
     expect(screen.queryByRole('button', { name: 'Load the truck' })).toBeNull();
   });
 
+  it('a team lead chooses among his own store and the stores of his team, and not any other', async () => {
+    const prev = client.get.getMockImplementation();
+    client.get.mockImplementation((url) => (String(url) === '/warehouses' ? send([
+      { id: 9, name: 'Finished Goods Warehouse', is_active: true }, { id: 12, name: 'Ice Store', is_active: true }, { id: 15, name: 'Other Store', is_active: true }
+    ]) : prev(url)));
+    renderAs('Storekeeper', { assignedWarehouseId: 9, warehouseIds: [9, 12] });
+    fireEvent.click(await screen.findByRole('button', { name: '+ Load cartons on a truck' }));
+    const store = (await screen.findByText('Store', { selector: 'label' })).querySelector('select');
+    await waitFor(() => expect([...store.querySelectorAll('option')].map((o) => o.textContent)).toEqual(['Select…', 'Finished Goods Warehouse', 'Ice Store']));
+  });
+
+  it('a Storekeeper with one store (no team) is not asked for the store', async () => {
+    renderAs('Storekeeper', { assignedWarehouseId: 9, warehouseIds: [9] });
+    fireEvent.click(await screen.findByRole('button', { name: '+ Load cartons on a truck' }));
+    expect(await screen.findByRole('button', { name: 'Load the truck' })).toBeInTheDocument();
+    expect(screen.queryByText('Store', { selector: 'label' })).toBeNull();
+  });
+
   it('the Admin still chooses the store', async () => {
     renderAs('Admin');
     fireEvent.click(await screen.findByRole('button', { name: '+ Load cartons on a truck' }));
