@@ -10,6 +10,8 @@ const { postStockMovement } = require('../utils/stockLedger');
 const { postJournalEntry, getAccountByCode, reverseJournalEntry } = require('../services/accountingService');
 const { nextRef, audit, recordApproval, isDepartmentHead } = require('../services/procurementService');
 
+const { canUseStore } = require('../utils/storeScope');
+
 const router = Router();
 const INVENTORY_ACCOUNT_CODE = { raw_material: '1200', finished_good: '1210', spare_part: '1220' };
 const STORE = ['Admin', 'Storekeeper', 'Inventory Manager'];
@@ -64,7 +66,7 @@ router.get('/:id', asyncHandler(async (req, res) => {
 
 router.post('/', requireRole(...STORE), validate(schemas.issueCreate), asyncHandler(async (req, res) => {
   const { requisition_id, warehouse_id, lines, notes } = req.body;
-  if (req.user.role === 'Storekeeper' && (!req.user.assignedWarehouseId || Number(warehouse_id) !== req.user.assignedWarehouseId))
+  if (req.user.role === 'Storekeeper' && !canUseStore(req.user, warehouse_id))
     throw new ApiError(403, 'Storekeepers may only issue materials from their assigned warehouse');
   const out = await withTransaction(async (client) => {
     const pr = (await client.query('SELECT * FROM purchase_requisitions WHERE id = $1 FOR UPDATE', [requisition_id])).rows[0];

@@ -15,15 +15,32 @@ router.param('id', (req, res, next, v) => (/^\d+$/.test(String(v)) && Number(v) 
 
 router.get('/', requireRole('Admin'), asyncHandler(async (req, res) => {
   const { rows } = await pool.query(
-    `SELECT u.id, u.employee_code, u.full_name, u.email, u.department, u.phone, u.is_active, u.assigned_warehouse_id, u.role_id,
+    `SELECT u.id, u.employee_code, u.full_name, u.email, u.department, u.phone, u.is_active, u.assigned_warehouse_id, u.role_id, u.supervisor_id, sup.full_name AS supervisor_name,
             r.name AS role_name, w.name AS assigned_warehouse_name
      FROM users u JOIN roles r ON r.id = u.role_id LEFT JOIN warehouses w ON w.id = u.assigned_warehouse_id
+     LEFT JOIN users sup ON sup.id = u.supervisor_id
      ORDER BY u.full_name`
   );
   res.json({ data: rows, error: null });
 }));
 
 // A person is assigned to a store that exists and is in use (never to an inactive one, or to the stock place of a truck).
+// The lead of a team: an active Storekeeper who has no lead himself; and only a Storekeeper can be in a team. One level, never himself.
+async function assertTeamLead(client, userId, roleName, supervisorId) {
+  if (supervisorId === undefined || supervisorId === null) return;
+  if (roleName !== 'Storekeeper') throw new ApiError(400, 'Only a Storekeeper can be in a team');
+  if (userId && Number(supervisorId) === Number(userId)) throw new ApiError(400, 'A person cannot be his own team lead');
+  const lead = (await client.query(`SELECT u.id, u.is_active, u.supervisor_id, r.name AS role_name FROM users u JOIN roles r ON r.id = u.role_id WHERE u.id = $1`, [supervisorId])).rows[0];
+  if (!lead) throw new ApiError(400, 'This team lead does not exist');
+  if (!lead.is_active) throw new ApiError(400, 'This team lead is not active');
+  if (lead.role_name !== 'Storekeeper') throw new ApiError(400, 'The team lead must be a Storekeeper');
+  if (lead.supervisor_id) throw new ApiError(400, 'This Storekeeper is in a team himself: a team has one level');
+  if (userId) {
+    const members = Number((await client.query('SELECT COUNT(*)::int AS n FROM users WHERE supervisor_id = $1', [userId])).rows[0].n);
+    if (members > 0) throw new ApiError(400, 'This Storekeeper leads a team: take his people out of it first');
+  }
+}
+
 async function assertAssignableWarehouse(client, warehouseId) {
   if (warehouseId === undefined || warehouseId === null) return;
   const w = (await client.query('SELECT id, code, is_active, location FROM warehouses WHERE id = $1', [warehouseId])).rows[0];
@@ -33,16 +50,20 @@ async function assertAssignableWarehouse(client, warehouseId) {
 }
 
 router.post('/', requireRole('Admin'), validate(schemas.userCreate), asyncHandler(async (req, res) => {
-  const { employee_code, full_name, email, password, role_id, department, department_id, phone, assigned_warehouse_id } = req.body;
+  const { employee_code, full_name, email, password, role_id, department, department_id, phone, assigned_warehouse_id, supervisor_id } = req.body;
   const passwordHash = await bcrypt.hash(password, 10);
 
   const result = await withTransaction(async (client) => {
     await assertAssignableWarehouse(client, assigned_warehouse_id || null);
+    if (supervisor_id) {
+      const rn = (await client.query('SELECT name FROM roles WHERE id = $1', [role_id])).rows[0];
+      await assertTeamLead(client, null, rn && rn.name, supervisor_id);
+    }
     const { rows } = await client.query(
-      `INSERT INTO users (employee_code, full_name, email, password_hash, role_id, department, department_id, phone, assigned_warehouse_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-       RETURNING id, employee_code, full_name, email, role_id, department, department_id, phone, assigned_warehouse_id, is_active`,
-      [employee_code, full_name, email, passwordHash, role_id, department || null, department_id || null, phone || null, assigned_warehouse_id || null]
+      `INSERT INTO users (employee_code, full_name, email, password_hash, role_id, department, department_id, phone, assigned_warehouse_id, supervisor_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+       RETURNING id, employee_code, full_name, email, role_id, department, department_id, phone, assigned_warehouse_id, supervisor_id, is_active`,
+      [employee_code, full_name, email, passwordHash, role_id, department || null, department_id || null, phone || null, assigned_warehouse_id || null, supervisor_id || null]
     );
     await logAudit(client, { userId: req.user.id, action: 'CREATE', entityType: 'user', entityId: rows[0].id, newValue: rows[0] });
     return rows[0];
@@ -52,7 +73,7 @@ router.post('/', requireRole('Admin'), validate(schemas.userCreate), asyncHandle
 }));
 
 router.put('/:id', requireRole('Admin'), validate(schemas.userUpdate), asyncHandler(async (req, res) => {
-  const fields = ['full_name', 'email', 'role_id', 'department', 'department_id', 'phone', 'assigned_warehouse_id', 'is_active', 'commission_rate'];
+  const fields = ['full_name', 'email', 'role_id', 'department', 'department_id', 'phone', 'assigned_warehouse_id', 'supervisor_id', 'is_active', 'commission_rate'];
   const updates = [];
   const params = [];
   for (const f of fields) {
@@ -62,12 +83,17 @@ router.put('/:id', requireRole('Admin'), validate(schemas.userUpdate), asyncHand
 
   const result = await withTransaction(async (client) => {
     const { rows: before } = await client.query(
-      'SELECT id, employee_code, full_name, email, role_id, department, department_id, phone, assigned_warehouse_id, is_active, commission_rate FROM users WHERE id = $1 FOR UPDATE',
+      'SELECT id, employee_code, full_name, email, role_id, department, department_id, phone, assigned_warehouse_id, supervisor_id, is_active, commission_rate FROM users WHERE id = $1 FOR UPDATE',
       [req.params.id]
     );
     if (!before[0]) throw new ApiError(404, 'User not found');
     if (req.body.assigned_warehouse_id !== undefined && Number(req.body.assigned_warehouse_id || 0) !== Number(before[0].assigned_warehouse_id || 0)) {
       await assertAssignableWarehouse(client, req.body.assigned_warehouse_id);
+    }
+    if (req.body.supervisor_id !== undefined && req.body.supervisor_id !== null) {
+      const roleId = req.body.role_id !== undefined ? req.body.role_id : before[0].role_id;
+      const rn = (await client.query('SELECT name FROM roles WHERE id = $1', [roleId])).rows[0];
+      await assertTeamLead(client, before[0].id, rn && rn.name, req.body.supervisor_id);
     }
     // Lock-out protection: an Admin cannot disable or demote their own account, and the last active Admin can never be
     // disabled or demoted, otherwise nobody could administer the system any more.
@@ -82,11 +108,13 @@ router.put('/:id', requireRole('Admin'), validate(schemas.userUpdate), asyncHand
     }
     const { rows } = await client.query(
       `UPDATE users SET ${updates.join(', ')}, updated_at = now() WHERE id = $${params.length}
-       RETURNING id, employee_code, full_name, email, role_id, department, department_id, phone, assigned_warehouse_id, is_active, commission_rate`,
+       RETURNING id, employee_code, full_name, email, role_id, department, department_id, phone, assigned_warehouse_id, supervisor_id, is_active, commission_rate`,
       params
     );
     await logAudit(client, { userId: req.user.id, action: 'UPDATE', entityType: 'user', entityId: rows[0].id, oldValue: before[0], newValue: rows[0] });
     invalidateUser(rows[0].id);
+    // the stores of a team lead depend on his people: his cached scope is dropped when one of them changes
+    for (const lead of new Set([before[0].supervisor_id, rows[0].supervisor_id])) if (lead) invalidateUser(lead);
     return rows[0];
   });
 

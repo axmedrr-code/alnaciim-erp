@@ -23,6 +23,19 @@ export default function UsersTab() {
 
   const roleName = (id) => roles?.find((r) => String(r.id) === String(id))?.name;
 
+  // a team lead is an active Storekeeper who is not in a team himself
+  const leads = (rows || []).filter((u) => u.role_name === 'Storekeeper' && u.is_active && !u.supervisor_id);
+  async function changeLead(u, value) {
+    setNotice(null); setError(null);
+    try {
+      await client.put(`/users/${u.id}`, { supervisor_id: value ? Number(value) : null });
+      setNotice(value ? `${u.full_name} is now in the team of ${leads.find((l) => String(l.id) === String(value))?.full_name || 'the lead'}, who works with his store. The lead must sign in again.` : `${u.full_name} is not in a team now.`);
+      reload();
+    } catch (err) {
+      setError(err.response?.data?.error || 'Could not change the team lead');
+    }
+  }
+
   async function changeWarehouse(u, value) {
     setNotice(null); setError(null);
     try {
@@ -99,6 +112,13 @@ export default function UsersTab() {
                   {r.assigned_warehouse_id && !stores.some((w) => w.id === r.assigned_warehouse_id) && <option value={r.assigned_warehouse_id}>{r.assigned_warehouse_name} (not in use)</option>}
                 </select>
               ) : (r.assigned_warehouse_name || '—')) },
+            { key: 'supervisor_name', header: 'Team lead', searchText: (r) => r.supervisor_name || '', render: (r) => (r.role_name === 'Storekeeper' && r.is_active
+              ? (
+                <select aria-label={`Team lead of ${r.full_name}`} value={r.supervisor_id ? String(r.supervisor_id) : ''} onChange={(e) => changeLead(r, e.target.value)} style={{ minWidth: 150 }}>
+                  <option value="">None</option>
+                  {leads.filter((l) => l.id !== r.id).map((l) => <option key={l.id} value={l.id}>{l.full_name}</option>)}
+                </select>
+              ) : (r.supervisor_name || '—')) },
             { key: 'is_active', header: 'Active', render: (r) => (r.is_active ? 'Yes' : 'No') },
             { key: 'actions', header: '', render: (r) => (canReset(r)
               ? <button className="btn secondary small" onClick={() => setResetFor(r)} aria-label={`Reset password for ${r.email}`}>Reset password</button>

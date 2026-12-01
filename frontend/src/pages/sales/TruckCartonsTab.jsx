@@ -107,9 +107,14 @@ function RecentReturns({ tick, kind }) {
 function LoadForm({ onDone, loads, kind }) {
   const ice = kind === 'ice';
   const { user } = useAuth();
-  const ownStore = user?.role === 'Storekeeper' ? String(user.assignedWarehouseId || '') : '';
+  // the stores of a Storekeeper: his own, and the ones of his team when he leads one (the server decides; this is only what the screen offers)
+  const myStores = user?.role === 'Storekeeper'
+    ? (Array.isArray(user.warehouseIds) && user.warehouseIds.length ? user.warehouseIds : (user.assignedWarehouseId ? [user.assignedWarehouseId] : [])).map(String)
+    : null;
+  const ownStore = myStores && myStores.length === 1 ? myStores[0] : '';
   const { rows: trucks } = useApi('/trucks');
   const { rows: warehouses } = useApi(ownStore ? null : '/warehouses');
+  const storeChoices = (warehouses || []).filter((w) => w.is_active && (!myStores || myStores.includes(String(w.id))));
   const [storeId, setStoreId] = useState(ownStore);
   const [truckId, setTruckId] = useState('');
   const { rows: products } = useApi(storeId ? `/truck-cartons/loadable?source_warehouse_id=${storeId}${ice ? '&kind=ice' : ''}` : null, [storeId]);
@@ -132,7 +137,7 @@ function LoadForm({ onDone, loads, kind }) {
       onDone();
     } catch (err) { setError(errText(err, 'Could not load the truck')); } finally { setBusy(false); }
   }
-  if (user?.role === 'Storekeeper' && !ownStore) {
+  if (myStores && myStores.length === 0) {
     return (
       <div className="warning-box" role="alert" style={{ marginBottom: 14 }}>
         No store is assigned to you, so there is nothing to load from. Ask the Admin to assign your store (Settings → Users → Assigned Warehouse), then sign in again.
@@ -152,7 +157,7 @@ function LoadForm({ onDone, loads, kind }) {
         <label>Store
           <select required value={storeId} onChange={(e) => setStoreId(e.target.value)}>
             <option value="">Select…</option>
-            {(warehouses || []).filter((w) => w.is_active).map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+            {storeChoices.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
           </select>
         </label>
       )}

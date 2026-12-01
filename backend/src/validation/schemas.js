@@ -889,7 +889,8 @@ const userCreate = z.object({
     department: z.string().optional().nullable(),
     department_id: idOptional,
     phone: z.string().optional().nullable(),
-    assigned_warehouse_id: idOptional
+    assigned_warehouse_id: idOptional,
+    supervisor_id: idOptional
   })
 });
 
@@ -902,6 +903,7 @@ const userUpdate = z.object({
     department_id: idOptional,
     phone: z.string().optional().nullable(),
     assigned_warehouse_id: idOptional,
+    supervisor_id: idOptional,
     is_active: z.boolean().optional(),
     commission_rate: z.coerce.number().min(0).max(100).optional().nullable()
   }).refine((b) => Object.keys(b).length > 0, { message: 'No fields to update' })
