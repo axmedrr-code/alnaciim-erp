@@ -12,6 +12,32 @@ export default function UsersTab() {
   const EMPTY = { employee_code: '', full_name: '', email: '', password: '', role_id: '', department: '', assigned_warehouse_id: '' };
   const [form, setForm] = useState(EMPTY);
   const [notice, setNotice] = useState(null);
+  const [editing, setEditing] = useState(null); // the person whose name / e-mail / phone / department are being edited
+  const [edit, setEdit] = useState({ full_name: '', email: '', phone: '', department: '' });
+  const [editError, setEditError] = useState(null);
+  const [saving, setSaving] = useState(false);
+  function startEdit(u) {
+    setEditing(u); setEditError(null);
+    setEdit({ full_name: u.full_name || '', email: u.email || '', phone: u.phone || '', department: u.department || '' });
+  }
+  async function saveEdit(e) {
+    e.preventDefault();
+    setEditError(null);
+    const body = {};
+    for (const k of ['full_name', 'email', 'phone', 'department']) if ((edit[k] || '') !== (editing[k] || '')) body[k] = edit[k].trim() === '' && (k === 'phone' || k === 'department') ? null : edit[k].trim();
+    if (!Object.keys(body).length) { setEditing(null); return; }
+    setSaving(true);
+    try {
+      await client.put(`/users/${editing.id}`, body);
+      setNotice(`${edit.full_name.trim() || editing.full_name} is updated.`);
+      setEditing(null);
+      reload();
+    } catch (err) {
+      setEditError(err.response?.data?.error || 'Could not save the changes');
+    } finally {
+      setSaving(false);
+    }
+  }
   const [shown, setShown] = useState({}); // userId -> the stores ticked, shown at once while the save is on its way
   useEffect(() => { setShown({}); }, [rows]);
   const storesOf = (u) => shown[u.id] ?? (u.warehouse_ids || []).map(Number);
@@ -108,6 +134,20 @@ export default function UsersTab() {
         {notice && <div className="success-box" role="status" style={{ margin: 0 }}>{notice}</div>}
         {!showForm && error && <div className="error-box" role="alert" style={{ margin: 0 }}>{error}</div>}
       </div>
+      {editing && (
+        <form className="stacked-form card" onSubmit={saveEdit} aria-label={`Edit ${editing.full_name}`}>
+          <h3 style={{ gridColumn: '1/-1', marginTop: 0 }}>Edit {editing.full_name}</h3>
+          {editError && <div className="error-box" role="alert" style={{ gridColumn: '1/-1' }}>{editError}</div>}
+          <label>Full Name<input required value={edit.full_name} onChange={(e) => setEdit({ ...edit, full_name: e.target.value })} /></label>
+          <label>Email<input required type="email" autoComplete="off" value={edit.email} onChange={(e) => setEdit({ ...edit, email: e.target.value })} /></label>
+          <label>Phone<input value={edit.phone} onChange={(e) => setEdit({ ...edit, phone: e.target.value })} /></label>
+          <label>Department<input value={edit.department} onChange={(e) => setEdit({ ...edit, department: e.target.value })} /></label>
+          <div style={{ gridColumn: '1/-1', display: 'flex', gap: 8 }}>
+            <button className="btn" type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save changes'}</button>
+            <button type="button" className="secondary" onClick={() => setEditing(null)}>Cancel</button>
+          </div>
+        </form>
+      )}
       <div className="card">
         <Table
           columns={[
@@ -139,9 +179,11 @@ export default function UsersTab() {
                 </select>
               ) : (r.supervisor_name || '—')) },
             { key: 'is_active', header: 'Active', render: (r) => (r.is_active ? 'Yes' : 'No') },
-            { key: 'actions', header: '', render: (r) => (canReset(r)
-              ? <button className="btn secondary small" onClick={() => setResetFor(r)} aria-label={`Reset password for ${r.email}`}>Reset password</button>
-              : null) }
+            { key: 'actions', header: '', sortable: false, render: (r) => (
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'nowrap' }}>
+                {r.is_active && <button className="btn secondary small" onClick={() => startEdit(r)} aria-label={`Edit ${r.full_name}`}>Edit</button>}
+                {canReset(r) && <button className="btn secondary small" onClick={() => setResetFor(r)} aria-label={`Reset password for ${r.email}`}>Reset password</button>}
+              </div>) }
           ]}
           rows={rows}
         />
