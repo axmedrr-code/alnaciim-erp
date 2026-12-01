@@ -9,7 +9,7 @@
 const { spawnSync } = require('child_process');
 
 const RX = "'^(E2E|TST|UATWF|WSEP|PWB)'";
-const TRUCK_RX = "'^(E2E|TST|UATWF|WSEP|PWB|TR[0-9]|TW-T|QCA?-[0-9]|TMT|SL-[0-9])'";
+const TRUCK_RX = "'^(E2E|TST|UATWF|WSEP|PWB|TNA|TR[0-9]|TW-T|QCA?-[0-9]|TMT|SL-[0-9])'";
 
 // [sql, takes the account pattern as $1]
 const STATEMENTS = [
