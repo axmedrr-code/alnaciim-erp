@@ -1861,3 +1861,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_sales_orders_opening_customer ON sales_orde
 -- 051_opening_confirm (see migrations/051_opening_confirm.sql)
 ALTER TABLE sales_orders ADD COLUMN IF NOT EXISTS opening_confirmed_at TIMESTAMPTZ;
 ALTER TABLE sales_orders ADD COLUMN IF NOT EXISTS opening_confirmed_by INT REFERENCES users(id);
+
+-- 052_drop_carton_litres
+ALTER TABLE products DROP CONSTRAINT IF EXISTS products_carton_litres_positive;
+ALTER TABLE products DROP COLUMN IF EXISTS carton_litres;
