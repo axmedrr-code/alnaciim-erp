@@ -55,7 +55,7 @@ export default function TruckCartonsTab({ kind = 'bottled_water' }) {
           <div className="card__header" style={{ alignItems: 'flex-start' }}>
             <div>
               <h4 style={{ margin: 0 }}>Truck {l.plate_number}</h4>
-              <p className="muted" style={{ margin: '4px 0 0' }}>From {l.source_warehouse_name} · loaded by {l.loaded_by_name} · {stamp(l.loaded_at)}</p>
+              <p className="muted" style={{ margin: '4px 0 0' }}>From {(l.sources && l.sources.length > 1) ? l.sources.map((x) => `${x.name} (${x.quantity})`).join(' + ') : l.source_warehouse_name} · loaded by {l.loaded_by_name} · {stamp(l.loaded_at)}</p>
             </div>
             <div style={{ textAlign: 'right' }}>
               <div className="muted" style={{ fontSize: 12 }}>Left on the truck</div>

@@ -37,6 +37,16 @@ describe('Truck cartons: what is left on the truck, and receiving it back', () =
     expect(within(table).getByText('38')).toBeInTheDocument(); // on the truck now
   });
 
+  it('a truck loaded from two stores names both with what each gave', async () => {
+    client.get.mockImplementation((url) => {
+      const u = String(url);
+      if (u === '/truck-cartons') return send([{ ...LOAD, sources: [{ warehouse_id: 9, name: 'Finished Goods Warehouse', quantity: 20 }, { warehouse_id: 10, name: 'Second Store', quantity: 30 }] }]);
+      return send([]);
+    });
+    renderAs('Storekeeper', { assignedWarehouseId: 9 });
+    expect(await screen.findByText(/From Finished Goods Warehouse \(20\) \+ Second Store \(30\)/)).toBeInTheDocument();
+  });
+
   it('shows the cartons that are still counted on a truck after a shortage', async () => {
     renderAs('Storekeeper', { assignedWarehouseId: 9 });
     const table = await screen.findByRole('table', { name: 'Cartons still counted on a truck' });

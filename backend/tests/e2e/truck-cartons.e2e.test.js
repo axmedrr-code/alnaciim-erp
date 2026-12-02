@@ -46,7 +46,7 @@ const { start } = require('./harness');
   const C1 = await cargoOf(T1);
   rep('The store gave 40 and the truck has its own stock place with 40', (await stock(BOT, FGW)) === 60 && C1 && (await stock(BOT, C1)) === 40);
   r = await load('store', { items: [{ product_id: BOT, quantity: 10 }] }); rep('Loading again adds to the same open load (50)', r.s === 201 && r.d.id === L1.id && r.d.items[0].loaded === 50 && (await stock(BOT, FGW)) === 50 && (await stock(BOT, C1)) === 50);
-  r = await api('admin', 'POST', '/truck-cartons', { truck_id: T1, source_warehouse_id: FGW2, items: [{ product_id: BOT, quantity: 1 }] }); rep('An open truck cannot be loaded from another store (409)', r.s === 409, `[${r.s}] ${r.e}`);
+  r = await api('admin', 'POST', '/truck-cartons', { truck_id: T1, source_warehouse_id: FGW2, items: [{ product_id: BOT, quantity: 1 }] }); rep('Another store with no stock cannot load: refused, and the open load stays 50', r.s >= 400 && (await stock(BOT, C1)) === 50 && (await stock(BOT, FGW2)) === 0, `[${r.s}] ${r.e}`);
 
   // ---------- ice on the same truck: its own load, its own list, its own return (bottled water stays untouched)
   await api('admin', 'POST', '/inventory/movements', { product_id: ICE, warehouse_id: FGW, movement_type: 'IN', quantity: 100, reference_type: 'adjustment' });
@@ -139,6 +139,22 @@ const { start } = require('./harness');
   rep('Loading and receiving are in the audit log', audit >= 4, `audit rows ${audit}`);
   rep('General ledger still balanced', await gl());
   r = await load('store'); rep('A returned truck can be loaded again (a new load)', r.s === 201 && r.d.id !== L1.id && r.d.items[0].loaded === 40, `[${r.s}] ${r.e}`);
+
+  // ---------- ONE truck loaded from TWO stores in the same trip
+  const T3 = await mkT('C'); const C3stock = async () => (await q('select quantity::float q from stock_levels where product_id=$1 and warehouse_id=(select cargo_warehouse_id from trucks where id=$2)', [BOT, T3]))[0];
+  await api('admin', 'POST', '/inventory/movements', { product_id: BOT, warehouse_id: FGW2, movement_type: 'IN', quantity: 30, reference_type: 'adjustment' });
+  const fg1 = await stock(BOT, FGW); const fg2 = await stock(BOT, FGW2);
+  r = await api('store', 'POST', '/truck-cartons', { truck_id: T3, source_warehouse_id: FGW, items: [{ product_id: BOT, quantity: 20 }] }); const L3 = r.d || {};
+  rep('Truck 3 is loaded with 20 cartons from the first store', r.s === 201 && L3.items[0].loaded === 20, `[${r.s}] ${r.e}`);
+  r = await api('store2', 'POST', '/truck-cartons', { truck_id: T3, source_warehouse_id: FGW2, items: [{ product_id: BOT, quantity: 30 }] });
+  rep('The same open load takes 30 more from a SECOND store: one load, 50 cartons, two stores', r.s === 201 && r.d.id === L3.id && r.d.items[0].loaded === 50 && r.d.sources.length === 2 && r.d.sources[0].quantity === 20 && r.d.sources[1].quantity === 30, `[${r.s}] ${r.e} ${JSON.stringify(r.d && r.d.sources)}`);
+  rep('...each store gave what it loaded (20 and 30) and the truck has 50', (await stock(BOT, FGW)) === fg1 - 20 && (await stock(BOT, FGW2)) === fg2 - 30 && (await C3stock()).q === 50);
+  rep('Both Storekeepers see the load in their list', (await listOf('store')).some((x) => x.id === L3.id) && (await listOf('store2')).some((x) => x.id === L3.id));
+  const C3 = await cargoOf(T3);
+  r = await api('cash', 'POST', '/retail/sales', { customer_id: CU, department: 'bottled_water', warehouse_id: C3, payment_type: 'cash', items: [{ product_id: BOT, quantity: 10, unit_price: 20 }] }); rep('10 cartons are sold from truck 3', r.s === 201, `[${r.s}] ${r.e}`);
+  r = await back('store2', L3.id, 35); rep('A Storekeeper of one of the stores counts 35 where 40 should be (5 missing)', r.s === 200 && r.d.items[0].returned === 35 && r.d.items[0].short === 5, `[${r.s}] ${r.e}`);
+  rep('The 35 go back to the stores they came from, the LAST store first: the second store gets its 30 back, the first store 5', (await stock(BOT, FGW2)) === fg2 && (await stock(BOT, FGW)) === fg1 - 20 + 5 && (await C3stock()).q === 5);
+  rep('An old single-store load is unchanged: its list still names its store', (await listOf('store', '?status=all')).find((x) => x.id === L1.id)?.sources?.length === 1);
 
   await finish();
 })().catch((e) => { console.log('ERR', String(e.stack || e.message).replace(/postgres(ql)?:\/\/\S+/gi, '<url>')); process.exit(1); });
