@@ -33,6 +33,12 @@ function ownStore(req, warehouseId) {
   }
 }
 
+// the stores a load came from: its first store plus every store that added cartons to it
+async function loadStoreIds(client, loadId, firstStoreId) {
+  const { rows } = await client.query('SELECT DISTINCT source_warehouse_id FROM truck_carton_load_sources WHERE load_id = $1', [loadId]);
+  return [...new Set([firstStoreId, ...rows.map((r) => r.source_warehouse_id)])];
+}
+
 function positive(value, label) {
   const n = Number(value);
   if (!Number.isFinite(n) || n <= 0) throw new ApiError(400, `${label} must be a number greater than zero`);
@@ -76,8 +82,13 @@ async function describeLoads(client, loads) {
       [open.map((l) => l.id), [...new Set(items.map((i) => i.product_id))]])).rows;
     for (const r of soldRows) soldMap.set(`${r.load_id}:${r.product_id}`, r.q);
   }
+  const srcRows = (await client.query(
+    `SELECT s.load_id, s.source_warehouse_id AS warehouse_id, w.name, SUM(s.quantity_loaded)::float AS quantity
+     FROM truck_carton_load_sources s JOIN warehouses w ON w.id = s.source_warehouse_id
+     WHERE s.load_id = ANY($1::int[]) GROUP BY s.load_id, s.source_warehouse_id, w.name ORDER BY MIN(s.id)`, [loads.map((l) => l.id)])).rows;
   const out = [];
   for (const l of loads) {
+    const sources = srcRows.filter((r) => r.load_id === l.id).map(({ warehouse_id, name, quantity }) => ({ warehouse_id, name, quantity }));
     const mine = items.filter((i) => i.load_id === l.id);
     const lines = [];
     for (const i of mine) {
@@ -92,7 +103,7 @@ async function describeLoads(client, loads) {
     // the cartons on the truck against what the truck can carry (only when its capacity is given in cartons)
     const cartonsOnTruck = lines.reduce((n, i) => n + Number(i.on_truck || 0), 0);
     const cap = l.capacity && /^carton/i.test(l.capacity_unit || '') ? Number(l.capacity) : null;
-    out.push({ ...l, items: lines, cartons_on_truck: cartonsOnTruck, capacity_cartons: cap, over_capacity: cap != null && cartonsOnTruck > cap });
+    out.push({ ...l, sources, items: lines, cartons_on_truck: cartonsOnTruck, capacity_cartons: cap, over_capacity: cap != null && cartonsOnTruck > cap });
   }
   return out;
 }
@@ -110,7 +121,7 @@ router.get('/', requireRole(...VIEW_ROLES), asyncHandler(async (req, res) => {
   if (status === 'returned') where.push(`l.returned_at >= now() - interval '14 days'`);
   if (req.user.role === 'Storekeeper') {
     if (!storeIds(req.user).length) return res.json({ data: [], error: null });
-    params.push(storeIds(req.user)); where.push(`l.source_warehouse_id = ANY($${params.length}::int[])`);
+    params.push(storeIds(req.user)); where.push(`(l.source_warehouse_id = ANY($${params.length}::int[]) OR EXISTS (SELECT 1 FROM truck_carton_load_sources s WHERE s.load_id = l.id AND s.source_warehouse_id = ANY($${params.length}::int[])))`);
   }
   const { rows } = await pool.query(`${LOAD_SELECT} ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY l.loaded_at DESC LIMIT 100`, params);
   const client = await pool.connect();
@@ -125,7 +136,7 @@ router.get('/unresolved', requireRole(...VIEW_ROLES), asyncHandler(async (req, r
   if (req.user.role === 'Storekeeper') {
     if (!storeIds(req.user).length) return res.json({ data: [], error: null });
     params.push(storeIds(req.user));
-    scope = `AND EXISTS (SELECT 1 FROM truck_carton_loads l WHERE l.truck_id = t.id AND l.kind = $2 AND l.source_warehouse_id = ANY($3::int[]))`;
+    scope = `AND EXISTS (SELECT 1 FROM truck_carton_loads l WHERE l.truck_id = t.id AND l.kind = $2 AND (l.source_warehouse_id = ANY($3::int[]) OR EXISTS (SELECT 1 FROM truck_carton_load_sources s WHERE s.load_id = l.id AND s.source_warehouse_id = ANY($3::int[]))))`;
   }
   const { rows } = await pool.query(
     `SELECT t.id AS truck_id, t.plate_number, p.id AS product_id, p.name AS product_name, sl.quantity::float AS quantity
@@ -177,7 +188,6 @@ router.post('/', requireRole(...LOAD_ROLES), asyncHandler(async (req, res) => {
     if (okProducts.length !== lines.size) throw new ApiError(400, `Only ${KIND_CATEGORY[kind]} products (${kind === 'ice' ? 'ice' : 'cartons'}) can be loaded here`);
 
     const open = (await client.query(`SELECT * FROM truck_carton_loads WHERE truck_id = $1 AND kind = $2 AND status = 'loaded' FOR UPDATE`, [truckId, kind])).rows[0];
-    if (open && open.source_warehouse_id !== sourceId) throw new ApiError(409, 'This truck is already loaded from another store: receive it back first');
     const cargoId = await cargoWarehouseFor(client, truck);
     let id;
     if (open) id = open.id;
@@ -199,6 +209,10 @@ router.post('/', requireRole(...LOAD_ROLES), asyncHandler(async (req, res) => {
         `INSERT INTO truck_carton_load_items (load_id, product_id, quantity_loaded) VALUES ($1, $2, $3)
          ON CONFLICT (load_id, product_id) DO UPDATE SET quantity_loaded = truck_carton_load_items.quantity_loaded + EXCLUDED.quantity_loaded`,
         [id, productId, quantity]);
+      await client.query(
+        `INSERT INTO truck_carton_load_sources (load_id, product_id, source_warehouse_id, quantity_loaded) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (load_id, product_id, source_warehouse_id) DO UPDATE SET quantity_loaded = truck_carton_load_sources.quantity_loaded + EXCLUDED.quantity_loaded`,
+        [id, productId, sourceId, quantity]);
     }
     await logAudit(client, { userId: req.user.id, action: open ? 'UPDATE' : 'CREATE', entityType: 'truck_carton_load', entityId: id, newValue: { truck_id: truckId, source_warehouse_id: sourceId, items: [...lines].map(([product_id, quantity]) => ({ product_id, quantity })) } });
     return id;
@@ -223,7 +237,10 @@ router.post('/:id/return', requireRole(...LOAD_ROLES), asyncHandler(async (req, 
   const result = await withTransaction(async (client) => {
     const load = (await client.query(`${LOAD_SELECT} WHERE l.id = $1 FOR UPDATE OF l`, [Number(req.params.id)])).rows[0];
     if (!load) throw new ApiError(404, 'Load not found');
-    ownStore(req, load.source_warehouse_id);
+    const storesOfLoad = await loadStoreIds(client, load.id, load.source_warehouse_id);
+    if (req.user.role === 'Storekeeper' && !storesOfLoad.some((w) => canUseStore(req.user, w))) {
+      throw new ApiError(403, 'Storekeepers may only load and receive trucks for their assigned warehouse');
+    }
     if (load.status !== 'loaded') throw new ApiError(409, 'This truck has already been received back');
     const loadItems = (await client.query(
       `SELECT i.*, p.name AS product_name FROM truck_carton_load_items i JOIN products p ON p.id = i.product_id WHERE i.load_id = $1`, [load.id])).rows;
@@ -240,14 +257,23 @@ router.post('/:id/return', requireRole(...LOAD_ROLES), asyncHandler(async (req, 
         `SELECT COALESCE(SUM(quantity), 0) AS q FROM stock_movements WHERE warehouse_id = $1 AND product_id = $2 AND movement_type = 'OUT' AND reference_type = 'sales' AND created_at >= $3`,
         [load.cargo_warehouse_id, i.product_id, load.loaded_at])).rows[0].q);
       if (countedQty > 0) {
-        const out = await postStockMovement(client, {
-          productId: i.product_id, warehouseId: load.cargo_warehouse_id, movementType: 'TRANSFER_OUT', quantity: countedQty, referenceType: 'transfer', relatedWarehouseId: load.source_warehouse_id,
-          performedBy: req.user.id, notes: `Cartons received back from truck ${load.plate_number}`
-        });
-        await postStockMovement(client, {
-          productId: i.product_id, warehouseId: load.source_warehouse_id, movementType: 'TRANSFER_IN', quantity: countedQty, referenceType: 'transfer', referenceId: out.id, relatedWarehouseId: load.cargo_warehouse_id,
-          performedBy: req.user.id, notes: `Cartons received back from truck ${load.plate_number}`
-        });
+        // what is left goes back to the stores it came from: the store loaded LAST is filled first, each up to what it gave; anything above
+        // what was loaded (should not happen) goes to the first store
+        const shares = (await client.query(
+          'SELECT source_warehouse_id, quantity_loaded::float AS q FROM truck_carton_load_sources WHERE load_id = $1 AND product_id = $2 ORDER BY id DESC', [load.id, i.product_id])).rows;
+        let left = countedQty; const parts = [];
+        for (const sh of shares) { if (left <= 0.0005) break; const give = Math.min(left, sh.q); parts.push([sh.source_warehouse_id, give]); left = Math.round((left - give) * 1000) / 1000; }
+        if (left > 0.0005) parts.push([load.source_warehouse_id, left]);
+        for (const [storeId, qty] of parts) {
+          const out = await postStockMovement(client, {
+            productId: i.product_id, warehouseId: load.cargo_warehouse_id, movementType: 'TRANSFER_OUT', quantity: qty, referenceType: 'transfer', relatedWarehouseId: storeId,
+            performedBy: req.user.id, notes: `Cartons received back from truck ${load.plate_number}`
+          });
+          await postStockMovement(client, {
+            productId: i.product_id, warehouseId: storeId, movementType: 'TRANSFER_IN', quantity: qty, referenceType: 'transfer', referenceId: out.id, relatedWarehouseId: load.cargo_warehouse_id,
+            performedBy: req.user.id, notes: `Cartons received back from truck ${load.plate_number}`
+          });
+        }
       }
       const short = Math.round((expected - countedQty) * 1000) / 1000;
       await client.query(
