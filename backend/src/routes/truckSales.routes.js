@@ -2,7 +2,6 @@ const { Router } = require('express');
 const { pool, withTransaction } = require('../config/db');
 const { asyncHandler, ApiError } = require('../utils/asyncHandler');
 const { requireRole } = require('../middleware/auth');
-const { nextHno } = require('../services/hnoService');
 const { logAudit } = require('../services/auditService');
 const { CREW_ROLES, findCrewTruck, crewMaxDiscountPct } = require('../utils/crewTruck');
 
@@ -46,7 +45,7 @@ router.get('/customers', requireRole(...ROLES), asyncHandler(async (req, res) =>
   // a phone number is found whatever way it was typed (+252 90 ..., 090-..., spaces): it is compared as digits only (3 or more)
   const digits = q.replace(/\D/g, '');
   const { rows } = await pool.query(
-    `SELECT c.id, c.name, c.hno, c.phone, c.credit_limit::float AS credit_limit
+    `SELECT c.id, c.name, c.hno, c.code, c.phone, c.credit_limit::float AS credit_limit
      FROM customers c
      WHERE c.status = 'active' AND (c.business_line IS NULL OR c.business_line IN ('bottled_water', 'both'))
        AND ${MINE}
@@ -66,16 +65,19 @@ router.post('/customers', requireRole(...ROLES), asyncHandler(async (req, res) =
   if (phone.length > 30) throw new ApiError(400, 'The phone number is too long');
   const customer = await withTransaction(async (client) => {
     if (phone) {
-      const dupe = (await client.query(`SELECT id, name, hno, sales_rep_id FROM customers WHERE phone = $1 AND status = 'active' LIMIT 1`, [phone])).rows[0];
+      const dupe = (await client.query(`SELECT id, name, COALESCE(hno, code) AS hno, sales_rep_id FROM customers WHERE phone = $1 AND status = 'active' LIMIT 1`, [phone])).rows[0];
       if (dupe && dupe.sales_rep_id === req.user.id) throw new ApiError(409, `This phone number already belongs to ${dupe.name} (${dupe.hno}): search for the customer instead`);
       // another person's customer is not shown to this user: no name, only the number of the record
       if (dupe) throw new ApiError(409, `This phone number is already registered (${dupe.hno}) under another seller: ask the Sales Manager to give the customer to you`);
     }
-    const hno = await nextHno(client, 'customer');
+    // Ice and Bottled Water customers have NO HNO (the HNO is for the other business lines); they are known by a CUST- code
+    const ins = await client.query(
+      `INSERT INTO customers (code, name, type, phone, credit_limit, business_line, sales_rep_id)
+       VALUES ($1, $2, 'retail', $3, 0.01, 'bottled_water', $4) RETURNING id`,
+      [`TMP-${Date.now().toString(36)}${Math.floor(Math.random() * 1e6)}`.slice(0, 20), name, phone || null, req.user.id]);
     const { rows } = await client.query(
-      `INSERT INTO customers (code, hno, name, type, phone, credit_limit, business_line, sales_rep_id)
-       VALUES ($1, $2, $3, 'retail', $4, 0.01, 'bottled_water', $5) RETURNING id, name, hno, phone, credit_limit::float AS credit_limit`,
-      [`TS-${hno}`.slice(0, 20), hno, name, phone || null, req.user.id]);
+      `UPDATE customers SET code = $1 WHERE id = $2 RETURNING id, name, hno, code, phone, credit_limit::float AS credit_limit`,
+      [`CUST-${String(ins.rows[0].id).padStart(4, '0')}`, ins.rows[0].id]);
     await logAudit(client, { userId: req.user.id, action: 'CREATE', entityType: 'customer', entityId: rows[0].id, newValue: { ...rows[0], registered_from_truck: truck.plate_number } });
     return rows[0];
   });
@@ -86,10 +88,10 @@ router.post('/customers', requireRole(...ROLES), asyncHandler(async (req, res) =
 router.get('/debtors', requireRole(...ROLES), asyncHandler(async (req, res) => {
   const truck = await mustHaveTruck(req);
   const { rows } = await pool.query(
-    `SELECT c.id, c.name, c.hno, c.phone, SUM(${BALANCE})::float AS owed, MAX(so.order_date) AS last_sale
+    `SELECT c.id, c.name, c.hno, c.code, c.phone, SUM(${BALANCE})::float AS owed, MAX(so.order_date) AS last_sale
      FROM sales_orders so JOIN customers c ON c.id = so.customer_id
      WHERE (so.truck_id = $1 OR (so.is_opening AND c.sales_rep_id = $2)) AND so.status NOT IN ('pending', 'cancelled', 'reversed')
-     GROUP BY c.id, c.name, c.hno, c.phone HAVING SUM(${BALANCE}) > 0.005 ORDER BY c.name`, [truck.id, req.user.id]);
+     GROUP BY c.id, c.name, c.hno, c.code, c.phone HAVING SUM(${BALANCE}) > 0.005 ORDER BY c.name`, [truck.id, req.user.id]);
   res.json({ data: rows, error: null });
 }));
 

@@ -182,6 +182,33 @@ describe('Truck Sales page (Driver and Sales Rep)', () => {
     await waitFor(() => expect(client.post).toHaveBeenCalledWith('/billing/payments', { customer_id: 9, amount: 60, method: 'cash', department: 'bottled_water', reference_number: 'B-0412', payment_date: '2026-11-20' }));
   });
 
+  it('when the truck cannot be loaded it says why and offers Try again (not Loading for ever)', async () => {
+    let fail = true;
+    client.get.mockImplementation((url) => {
+      if (String(url) === '/truck-sales/my-truck') return fail ? Promise.reject({ response: { data: { error: 'Server is waking up' } } }) : send(TRUCK);
+      return send([]);
+    });
+    render(<TruckSalesPage />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Server is waking up');
+    expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
+    fail = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await screen.findByText(/TRK-12/);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('a customer without an HNO (Ice / Bottled Water) is shown with his CUST code', async () => {
+    client.get.mockImplementation((url) => {
+      const u = String(url);
+      if (u === '/truck-sales/my-truck') return send(TRUCK);
+      if (u === '/truck-sales/debtors') return send([{ id: 9, name: 'Hodan Shop', hno: null, code: 'CUST-0009', phone: '064', owed: 60 }]);
+      return send([]);
+    });
+    await open();
+    fireEvent.click(screen.getByRole('tab', { name: 'Collect' }));
+    expect(await screen.findByText(/CUST-0009/)).toBeInTheDocument();
+  });
+
   it('Today shows the cash to hand over', async () => {
     await open();
     fireEvent.click(screen.getByRole('tab', { name: 'Today' }));

@@ -8,18 +8,27 @@ const TABS = [['sell', 'Sell'], ['collect', 'Collect'], ['today', 'Today']];
 
 // Truck Sales: the crew of a truck (the Driver and the Sales Rep) sell the cartons of bottled water on their truck, as Cash or Credit,
 // register the customer on the spot, and collect what customers owe for cartons sold from this truck. Made for a phone.
+// Shown when a screen could not be loaded: the reason and a button to try again (never "Loading…" for ever).
+function LoadFailed({ error, onRetry }) {
+  return (
+    <div className="error-box" role="alert">
+      <div>Could not load: {String(error)}</div>
+      <button type="button" className="btn secondary" style={{ marginTop: 8 }} onClick={onRetry}>Try again</button>
+    </div>
+  );
+}
+
 export default function TruckSalesPage() {
   const [tab, setTab] = useState('sell');
   const [tick, setTick] = useState(0);
-  const { rows: info, error } = useApi('/truck-sales/my-truck', [tick]);
+  const { rows: info, error, reload } = useApi('/truck-sales/my-truck', [tick]);
   const truck = info?.truck;
   const refresh = () => setTick((t) => t + 1);
 
   return (
     <div style={{ maxWidth: 520, margin: '0 auto' }}>
       <div className="page-header"><h1>Truck Sales</h1></div>
-      {error && <div className="error-box">{String(error)}</div>}
-      {!info ? <p className="muted">Loading…</p> : !truck ? (
+      {!info && error ? <LoadFailed error={error} onRetry={reload} /> : !info ? <p className="muted">Loading…</p> : !truck ? (
         <p className="muted">No truck is assigned to you. Ask the Route Supervisor to assign you to a truck.</p>
       ) : (
         <>
@@ -100,7 +109,7 @@ function SellTab({ truck, stock, onSold, maxDiscountPct = 10 }) {
         <h3 style={{ marginTop: 0 }}>Customer</h3>
         {customer ? (
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-            <span><strong>{customer.name}</strong><span className="muted"> · {customer.hno}{customer.phone ? ` · ${customer.phone}` : ''}</span></span>
+            <span><strong>{customer.name}</strong><span className="muted"> · {customer.hno || customer.code}{customer.phone ? ` · ${customer.phone}` : ''}</span></span>
             <button type="button" className="secondary" onClick={() => setCustomer(null)}>Change</button>
           </div>
         ) : registering ? (
@@ -120,7 +129,7 @@ function SellTab({ truck, stock, onSold, maxDiscountPct = 10 }) {
               <div style={{ marginTop: 6 }}>
                 {loading && !found ? <div className="muted">Searching…</div> : found?.length ? found.map((c) => (
                   <button type="button" key={c.id} className="btn secondary" style={{ display: 'block', width: '100%', textAlign: 'left', marginBottom: 4 }} onClick={() => setCustomer(c)}>
-                    {c.name} <span className="muted">· {c.hno}{c.phone ? ` · ${c.phone}` : ''}</span>
+                    {c.name} <span className="muted">· {c.hno || c.code}{c.phone ? ` · ${c.phone}` : ''}</span>
                   </button>)) : <div className="muted">No customer of yours found. Try the name or the phone number, or register a new customer.</div>}
               </div>
             )}
@@ -162,7 +171,7 @@ function SellTab({ truck, stock, onSold, maxDiscountPct = 10 }) {
 
 function CollectTab({ tick, onCollected }) {
   const [version, setVersion] = useState(0);
-  const { rows: debtors, error } = useApi('/truck-sales/debtors', [tick, version]);
+  const { rows: debtors, error, reload } = useApi('/truck-sales/debtors', [tick, version]);
   const [open, setOpen] = useState(null);
   const [amount, setAmount] = useState('');
   const [method, setMethod] = useState('cash');
@@ -186,13 +195,13 @@ function CollectTab({ tick, onCollected }) {
     <div>
       {message && <div className="success-box" role="status">{message}</div>}
       {fail && <div className="error-box" role="alert">{fail}</div>}
-      {error && <div className="error-box">{String(error)}</div>}
+      {!debtors && error && <LoadFailed error={error} onRetry={reload} />}
       <section className="card" aria-label="Customers who owe">
         <h3 style={{ marginTop: 0 }}>Who owes for this truck</h3>
-        {!debtors ? <p className="muted">Loading…</p> : !debtors.length ? <p className="muted">Nobody owes for cartons sold from this truck.</p> : debtors.map((d) => (
+        {!debtors ? (error ? null : <p className="muted">Loading…</p>) : !debtors.length ? <p className="muted">Nobody owes for cartons sold from this truck.</p> : debtors.map((d) => (
           <div key={d.id} style={{ borderTop: '1px solid var(--border)', padding: '8px 0' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-              <span><strong>{d.name}</strong><span className="muted"> · {d.hno}{d.phone ? ` · ${d.phone}` : ''}</span></span>
+              <span><strong>{d.name}</strong><span className="muted"> · {d.hno || d.code}{d.phone ? ` · ${d.phone}` : ''}</span></span>
               <strong style={{ color: 'var(--danger, #b91c1c)' }}>{money(d.owed)}</strong>
             </div>
             {open === d.id ? (
@@ -218,8 +227,8 @@ function CollectTab({ tick, onCollected }) {
 }
 
 function TodayTab({ tick }) {
-  const { rows: t, error } = useApi('/truck-sales/today', [tick]);
-  if (error) return <div className="error-box">{String(error)}</div>;
+  const { rows: t, error, reload } = useApi('/truck-sales/today', [tick]);
+  if (error && !t) return <LoadFailed error={error} onRetry={reload} />;
   if (!t) return <p className="muted">Loading…</p>;
   return (
     <section className="card" aria-label="Today">
