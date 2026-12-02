@@ -738,7 +738,7 @@ router.get('/customers/:id/profile', requireRole(...PERM.BILLING_VIEW), asyncHan
       balanceParams
     ),
     pool.query(
-      `SELECT p.payment_date, p.transaction_hno AS receipt_number, p.amount, p.method, u.full_name AS collector_name
+      `SELECT p.payment_date, p.transaction_hno AS receipt_number, p.reference_number, p.amount, p.method, u.full_name AS collector_name
        FROM payments p JOIN sales_orders so ON so.id = p.sales_order_id JOIN users u ON u.id = p.recorded_by
        WHERE so.customer_id = $1 AND p.voided_at IS NULL ORDER BY p.payment_date DESC LIMIT 50`,
       [req.params.id]
