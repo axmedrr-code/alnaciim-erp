@@ -28,12 +28,25 @@ const { start } = require('./harness');
   rep('The customer has no HNO (Ice / Bottled Water customers have none), a code, and is his customer, retail', A && A.hno === null && /^CUST-/.test(A.code) && A.sales_rep_id === U.r1.id && A.type === 'retail' && A.phone.startsWith('0611111'), JSON.stringify(A));
   rep('"Lama qorin" is no phone; two numbers in one cell are kept as they are', B.phone === null && F.phone === '7545552 / 7796826');
   const oa = await opening(A.id);
-  rep('The balance is one opening invoice: its own invoice number, delivered, unpaid, 100, no items', oa.length === 1 && /^HNO-INV-/.test(oa[0].invoice_hno) && oa[0].status === 'delivered' && oa[0].payment_status === 'unpaid' && Number(oa[0].total_amount) === 100 && Number((await q('select count(*) n from sales_order_items where sales_order_id = $1', [oa[0].id]))[0].n) === 0);
-  const je = await q(`select jl.debit, jl.credit, a.code from journal_entries je join journal_lines jl on jl.journal_entry_id = je.id join chart_of_accounts a on a.id = jl.account_id where je.reference_type = 'sales_order' and je.reference_id = $1`, [oa[0].id]);
-  rep('The accounting entry: Accounts Receivable debit 100 / Retained Earnings credit 100', je.length === 2 && je.some((l) => l.code === '1100' && Number(l.debit) === 100) && je.some((l) => l.code === '3900' && Number(l.credit) === 100), JSON.stringify(je));
-  r = await api('sales', 'GET', `/customers/${A.id}/statement`); rep('The statement of the customer shows the debt 100', r.s === 200 && r.d.closing_balance === 100 && r.d.statement.length === 1, `[${r.s}] ${JSON.stringify(r.d && r.d.closing_balance)}`);
-  r = await api('sales', 'GET', '/reports/debtors'); rep('The Debtors report lists the customer with 100', r.s === 200 && (r.d.debtors || r.d.rows || r.d).some && JSON.stringify(r.d).includes(nm('A')), `[${r.s}]`);
+  rep('The balance is one opening invoice: its own invoice number, WAITING (pending, unpaid), 100, no items', oa.length === 1 && /^HNO-INV-/.test(oa[0].invoice_hno) && oa[0].status === 'pending' && oa[0].opening_confirmed_at === null && oa[0].payment_status === 'unpaid' && Number(oa[0].total_amount) === 100 && Number((await q('select count(*) n from sales_order_items where sales_order_id = $1', [oa[0].id]))[0].n) === 0);
+  const jeOf = async (orderId) => q(`select je.id from journal_entries je where je.reference_type = 'sales_order' and je.reference_id = $1`, [orderId]);
+  rep('Finance is not touched: no accounting entry at all', (await jeOf(oa[0].id)).length === 0);
+  r = await api('sales', 'GET', `/customers/${A.id}/statement`); rep('Not confirmed yet: the statement shows no debt', r.s === 200 && r.d.closing_balance === 0 && r.d.statement.length === 0, `[${r.s}] ${JSON.stringify(r.d && r.d.closing_balance)}`);
+  r = await api('sales', 'GET', '/reports/debtors'); rep('...and the Debtors report does not list the customer', r.s === 200 && !JSON.stringify(r.d).includes(nm('A')), `[${r.s}]`);
+  r = await api('cash', 'POST', '/billing/payments', { customer_id: A.id, amount: 10, method: 'cash', department: 'bottled_water' }); rep('...and the Cashier cannot collect it yet (400)', r.s === 400, `[${r.s}] ${r.e}`);
+  r = await api('sales', 'GET', '/imports/customer-balances/pending'); const mine = (r.d || []).find((x) => x.sales_rep_id === U.r1.id);
+  rep('The Sales Manager sees what waits for his confirmation: 3 invoices of 1962.50 for the first salesperson', r.s === 200 && mine && mine.invoices === 3 && mine.total === 1962.5, `[${r.s}] ${JSON.stringify(r.d)}`);
+  r = await api('cash', 'POST', '/imports/customer-balances/confirm', { sales_rep_id: U.r1.id }); rep('A Cashier cannot confirm (403)', r.s === 403, `[${r.s}]`);
+  r = await api('sales', 'POST', '/imports/customer-balances/confirm', {}); rep('The salesperson is required to confirm (400)', r.s === 400, `[${r.s}]`);
+  r = await api('sales', 'POST', '/imports/customer-balances/confirm', { sales_rep_id: U.r1.id }); rep('The Sales Manager confirms the 3 invoices (1962.50)', r.s === 200 && r.d.invoices === 3 && r.d.total === 1962.5, `[${r.s}] ${r.e} ${JSON.stringify(r.d)}`);
+  const oc = (await opening(A.id))[0]; rep('...they are delivered, with who confirmed and when', oc.status === 'delivered' && oc.opening_confirmed_at !== null && oc.opening_confirmed_by === U.sales.id);
+  r = await api('sales', 'POST', '/imports/customer-balances/confirm', { sales_rep_id: U.r1.id }); rep('Confirming again does nothing (0)', r.s === 200 && r.d.invoices === 0);
+  rep('Confirming did not touch Finance either', (await jeOf(oa[0].id)).length === 0);
+  r = await api('sales', 'GET', `/customers/${A.id}/statement`); rep('Now the statement of the customer shows the debt 100', r.s === 200 && r.d.closing_balance === 100 && r.d.statement.length === 1, `[${r.s}] ${JSON.stringify(r.d && r.d.closing_balance)}`);
+  r = await api('sales', 'GET', '/reports/debtors'); rep('...and the Debtors report lists the customer', r.s === 200 && JSON.stringify(r.d).includes(nm('A')), `[${r.s}]`);
   r = await api('sales', 'GET', '/reports/sales-by-customer'); rep('...but the sales report does not count it as a sale', r.s === 200 && !JSON.stringify(r.d).includes(nm('A')), `[${r.s}]`);
+  r = await api('cash', 'GET', `/billing/customers/search?q=${encodeURIComponent(nm('A'))}`); const found = r.s === 200 && (r.d || []).find((c) => c.id === A.id);
+  rep('The Cashier finds the customer with a balance of 100 (Bottled Water)', found && Number(found.outstanding_balance) === 100 && found.department_balances.some((d) => d.key === 'bottled_water' && d.balance === 100), `[${r.s}] ${JSON.stringify(found)}`);
 
   // ---------- again: nothing is doubled
   r = await imp('sales', U.r1.id, rows1.slice(0, 2));
@@ -54,11 +67,17 @@ const { start } = require('./harness');
   r = await upload('sales', '/imports/customer-balances/import', { sales_rep_id: U.r1.id }, two());
   rep('...and the first for the first', r.s === 201 && !!(await cust(nm('S1'), U.r1.id)) && !(await cust(nm('S2'), U.r1.id)), `[${r.s}] ${JSON.stringify(r.d)}`);
 
-  // ---------- paying: a payment number
-  const orderA = oa[0];
-  r = await api('fin', 'POST', `/sales/orders/${orderA.id}/payments`, { amount: 40, method: 'cash' });
-  rep('A payment against the opening invoice gets its own transaction number', r.s === 201 && /^HNO-TXN-/.test(r.d.transaction_hno || ''), `[${r.s}] ${r.e} ${JSON.stringify(r.d)}`);
-  r = await api('sales', 'GET', `/customers/${A.id}/statement`); rep('...and the debt is 60', r.s === 200 && r.d.closing_balance === 60, JSON.stringify(r.d && r.d.closing_balance));
+  // ---------- the Cashier collects: a payment (receipt) number, and still no accounting entry
+  r = await api('cash', 'POST', '/billing/payments', { customer_id: A.id, amount: 40, method: 'cash', department: 'bottled_water' });
+  rep('The Cashier collects 40 in cash: a payment number of its own', r.s === 201 && r.d.applied === 40 && r.d.payments.length === 1 && /^HNO-TXN-/.test(r.d.payments[0].transaction_hno || ''), `[${r.s}] ${r.e} ${JSON.stringify(r.d)}`);
+  const pay = r.d.payments[0];
+  rep('...it is applied to the opening invoice, which is partly paid', Number(pay.amount) === 40 && pay.sales_order_id === oa[0].id && (await opening(A.id))[0].payment_status === 'partial');
+  rep('...and the payment has no accounting entry (Finance posts the opening balances itself)', Number((await q(`select count(*) n from journal_entries where reference_type = 'payment' and reference_id = $1`, [pay.id]))[0].n) === 0);
+  r = await api('sales', 'GET', `/customers/${A.id}/statement`); rep('The debt is 60', r.s === 200 && r.d.closing_balance === 60, JSON.stringify(r.d && r.d.closing_balance));
+  r = await api('cash', 'POST', '/billing/payments', { customer_id: A.id, amount: 500, method: 'cash', department: 'bottled_water' }); rep('Collecting more than is owed applies only 60 (the rest is not applied)', r.s === 201 && r.d.applied === 60 && r.d.unapplied === 440, `[${r.s}] ${JSON.stringify(r.d)}`);
+  r = await api('sales', 'GET', `/customers/${A.id}/statement`); rep('...and the debt is 0', r.s === 200 && r.d.closing_balance === 0, JSON.stringify(r.d && r.d.closing_balance));
+  const second = await opening(A2.id); r = await api('fin', 'POST', `/sales/orders/${second[0].id}/payments`, { amount: 10, method: 'cash' });
+  rep('The second salesperson\'s invoice (not confirmed) cannot be paid (409)', r.s === 409, `[${r.s}] ${r.e}`);
   const aud = (await q(`select new_value::text t from audit_logs where entity_type = 'bulk_import' order by id desc limit 1`))[0];
   rep('The imports are audited', aud && aud.t.includes('customer_balances'), aud && aud.t);
 

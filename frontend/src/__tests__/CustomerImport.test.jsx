@@ -80,7 +80,23 @@ describe('Import customers from Excel, for one salesperson', () => {
     expect(client.post.mock.calls[0][0]).toBe('/imports/customer-balances/import');
     expect(client.post.mock.calls[0][1].get('sales_rep_id')).toBe('7');
     expect(result).toHaveTextContent('2 new customers');
-    expect(result).toHaveTextContent('2 opening invoices (total 150.50)');
+    expect(result).toHaveTextContent('2 opening invoices waiting for confirmation (total 150.50)');
     expect(within(result).getByText(/balance is negative/)).toBeInTheDocument();
+  });
+
+  it('shows the imported balances that wait for confirmation and the Sales Manager confirms them (then they are debts the Cashier can collect)', async () => {
+    client.get.mockImplementation((url) => {
+      if (String(url) === '/trucks/crew') return send(CREW);
+      if (String(url) === '/imports/customer-balances/pending') return send([{ sales_rep_id: 7, sales_rep: 'Dhubane', invoices: 818, total: 63929.52 }]);
+      return send([]);
+    });
+    client.post.mockResolvedValue({ data: { data: { invoices: 818, total: 63929.52 } } });
+    await open();
+    const box = await screen.findByLabelText('Waiting for confirmation');
+    expect(box).toHaveTextContent('Dhubane: 818 balances, $63929.52');
+    expect(box).toHaveTextContent('the Cashier cannot collect them until you confirm');
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Dhubane' }));
+    await waitFor(() => expect(client.post).toHaveBeenCalledWith('/imports/customer-balances/confirm', { sales_rep_id: 7 }));
+    expect(await screen.findByRole('status', { name: 'Confirmed' })).toHaveTextContent('818 balances of Dhubane confirmed (63929.52). The Cashier can collect them now.');
   });
 });

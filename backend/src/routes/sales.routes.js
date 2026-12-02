@@ -928,7 +928,7 @@ router.post('/orders/:id/payments', requireRole('Admin', 'Sales Manager', 'Finan
     // posted the AR debit when the order was approved (see PUT /orders/:id/approve above).
     const arAcct = await getAccountByCode(client, '1100');
     const cashOrBankAcct = await resolveCashOrBankAccount(client, method, bank_account_id);
-    await postJournalEntry(client, {
+    if (!order.is_opening) await postJournalEntry(client, {
       entryDate: payment.payment_date, description: `Payment ${payment.transaction_hno} - ${order.order_number}`,
       source: 'system', referenceType: 'payment', referenceId: payment.id, createdBy: req.user.id,
       lines: [
@@ -962,9 +962,11 @@ router.post('/orders/:orderId/payments/:paymentId/reverse', requireRole('Admin',
       `SELECT id FROM journal_entries WHERE reference_type = 'payment' AND reference_id = $1 AND status = 'posted' ORDER BY id DESC LIMIT 1`,
       [payment.id]
     );
-    if (!entryRows[0]) throw new ApiError(409, 'No posted journal entry found for this payment');
+    const { rows: opening } = await client.query('SELECT is_opening FROM sales_orders WHERE id = $1', [req.params.orderId]);
+    const isOpening = Boolean(opening[0] && opening[0].is_opening); // an opening-balance payment never had a ledger entry
+    if (!entryRows[0] && !isOpening) throw new ApiError(409, 'No posted journal entry found for this payment');
 
-    await reverseJournalEntry(client, {
+    if (entryRows[0]) await reverseJournalEntry(client, {
       entryId: entryRows[0].id, createdBy: req.user.id,
       description: `Reversal of payment ${payment.transaction_hno || payment.id}${reason ? ' - ' + reason : ''}`
     });
