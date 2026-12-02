@@ -1857,3 +1857,7 @@ CREATE INDEX IF NOT EXISTS idx_user_warehouses_wh ON user_warehouses (warehouse_
 -- 050_opening_invoice (see migrations/050_opening_invoice.sql)
 ALTER TABLE sales_orders ADD COLUMN IF NOT EXISTS is_opening BOOLEAN NOT NULL DEFAULT false;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_sales_orders_opening_customer ON sales_orders (customer_id) WHERE is_opening AND status NOT IN ('cancelled','reversed');
+
+-- 051_opening_confirm (see migrations/051_opening_confirm.sql)
+ALTER TABLE sales_orders ADD COLUMN IF NOT EXISTS opening_confirmed_at TIMESTAMPTZ;
+ALTER TABLE sales_orders ADD COLUMN IF NOT EXISTS opening_confirmed_by INT REFERENCES users(id);

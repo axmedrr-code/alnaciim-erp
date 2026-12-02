@@ -21,7 +21,7 @@ const multer = require('multer');
 const XLSX = require('xlsx');
 const { pool, withTransaction } = require('../config/db');
 const { nextHno } = require('../services/hnoService');
-const { postJournalEntry, getAccountByCode, resolveCostCenterId } = require('../services/accountingService');
+const { resolveCostCenterId } = require('../services/accountingService');
 const { asyncHandler, ApiError } = require('../utils/asyncHandler');
 const { requireRole } = require('../middleware/auth');
 const { logAudit } = require('../services/auditService');
@@ -228,7 +228,8 @@ router.get('/customers/template', requireRole('Admin', 'Sales Manager'), asyncHa
 // ---------------------------------------------------------------------------
 // Customers + what they owe, from the old lists of ONE salesperson. Columns (by header): Customer Number (the customer's phone), Customer Name, Balance.
 // No HNO is given (the Ice and Bottled Water customers have none). A customer of this salesperson with the same name is found (phone completed), otherwise registered (retail, his customer).
-// The balance becomes ONE "opening balance" invoice (no items, is_opening: left out of the sales reports): Dr Accounts Receivable / Cr Retained Earnings.
+// The balance becomes ONE "opening balance" invoice (no items, is_opening: left out of the sales reports) that WAITS (status pending) until the Sales Manager confirms the
+// import (POST /customer-balances/confirm); then the Cashier collects it. It never posts to the ledger: Finance is not touched.
 // Each row is its own transaction; a customer that already has an opening invoice is never given a second one.
 // ---------------------------------------------------------------------------
 const HEADER_ALIASES = { 'customer number': 'phone', 'customer phone': 'phone', 'phone': 'phone', 'customer name': 'name', 'name': 'name', 'balance': 'balance' };
@@ -299,19 +300,13 @@ router.post('/customer-balances/import', requireRole('Admin', 'Sales Manager'), 
         const orderNumber = `OB-${String(customerId).padStart(6, '0')}-${Date.now().toString(36).toUpperCase()}`;
         const { rows: so } = await client.query(
           `INSERT INTO sales_orders (order_number, invoice_hno, customer_id, sale_type, status, payment_status, sales_rep_id, subtotal, total_amount, notes, cost_center_id, is_opening, order_date)
-           VALUES ($1,$2,$3,'credit','delivered','unpaid',$4,$5,$5,$6,$7,true,CURRENT_DATE) RETURNING id`,
+           VALUES ($1,$2,$3,'credit','pending','unpaid',$4,$5,$5,$6,$7,true,CURRENT_DATE) RETURNING id`,
           [orderNumber, invoiceHno, customerId, rep.id, amount, 'Opening balance (imported from the old list)', costCenterId]);
-        const ar = await getAccountByCode(client, '1100');
-        const equity = await getAccountByCode(client, '3900');
-        await postJournalEntry(client, {
-          entryDate: new Date().toISOString().slice(0, 10), description: `Opening balance ${invoiceHno} - ${r.name}`, source: 'system', referenceType: 'sales_order', referenceId: so[0].id, createdBy: req.user.id,
-          lines: [{ accountId: ar.id, debit: amount, credit: 0, customerId, costCenterId }, { accountId: equity.id, debit: 0, credit: amount, costCenterId }]
-        });
         return { customerId, isNew, invoiced: amount };
       });
       if (outcome.error) { bad(r, outcome.error[0], outcome.error[1]); continue; }
       if (outcome.isNew) stats.customers_new++; else stats.customers_found++;
-      if (outcome.invoiced) { stats.invoices++; stats.invoice_total = Math.round((stats.invoice_total + outcome.invoiced) * 100) / 100; }
+      if (outcome.invoiced) { stats.pending_invoices = (stats.pending_invoices || 0) + 1; stats.invoices++; stats.invoice_total = Math.round((stats.invoice_total + outcome.invoiced) * 100) / 100; }
       if (outcome.credit) { stats.credits++; bad(r, `The balance is negative (${outcome.credit}): the customer was saved, but no opening invoice was made`, 'A customer credit is entered by hand (a payment in advance)'); }
       if (outcome.hasOpening !== undefined) bad(r, `This customer already has an opening balance invoice (${outcome.hasOpening})`, 'Nothing was added; correct it from the customer statement if it is wrong');
     } catch (err) {
@@ -321,6 +316,30 @@ router.post('/customer-balances/import', requireRole('Admin', 'Sales Manager'), 
 
   await logAudit(pool, { userId: req.user.id, action: 'CREATE', entityType: 'bulk_import', entityId: null, newValue: { kind: 'customer_balances', sales_rep: rep.full_name, ...stats, errors: errors.length } });
   res.status(201).json({ data: { ...stats, sales_rep: rep.full_name, errors_count: errors.length, errors }, error: null });
+}));
+
+// The opening-balance invoices that wait for the confirmation of the Sales Manager, per salesperson.
+router.get('/customer-balances/pending', requireRole('Admin', 'Sales Manager'), asyncHandler(async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT so.sales_rep_id, u.full_name AS sales_rep, COUNT(*)::int AS invoices, COALESCE(SUM(so.total_amount), 0)::float AS total
+     FROM sales_orders so LEFT JOIN users u ON u.id = so.sales_rep_id
+     WHERE so.is_opening AND so.status = 'pending' AND so.opening_confirmed_at IS NULL GROUP BY so.sales_rep_id, u.full_name ORDER BY u.full_name`);
+  res.json({ data: rows, error: null });
+}));
+
+// The Sales Manager confirms the imported balances of one salesperson: they become debts the Cashier (and the salesman's truck) can collect.
+router.post('/customer-balances/confirm', requireRole('Admin', 'Sales Manager'), asyncHandler(async (req, res) => {
+  const id = Number(req.body && req.body.sales_rep_id);
+  if (!Number.isInteger(id) || id <= 0) throw new ApiError(400, 'Choose the salesperson whose imported balances you confirm');
+  const result = await withTransaction(async (client) => {
+    const { rows } = await client.query(
+      `UPDATE sales_orders SET status = 'delivered', opening_confirmed_at = now(), opening_confirmed_by = $2
+       WHERE is_opening AND status = 'pending' AND opening_confirmed_at IS NULL AND sales_rep_id = $1 RETURNING id, total_amount`, [id, req.user.id]);
+    const total = rows.reduce((n, r) => n + Number(r.total_amount), 0);
+    await logAudit(client, { userId: req.user.id, action: 'UPDATE', entityType: 'bulk_import', entityId: null, newValue: { kind: 'customer_balances_confirmed', sales_rep_id: id, invoices: rows.length, total: Math.round(total * 100) / 100 } });
+    return { invoices: rows.length, total: Math.round(total * 100) / 100 };
+  });
+  res.json({ data: result, error: null });
 }));
 
 module.exports = router;

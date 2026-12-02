@@ -67,7 +67,7 @@ router.get('/debtors', requireRole(...PERM.SALES_FIN), asyncHandler(async (req, 
      JOIN (
        SELECT so.id, so.customer_id, so.order_date,
               so.total_amount - COALESCE((SELECT SUM(amount) FROM payments WHERE sales_order_id = so.id AND voided_at IS NULL), 0) AS order_balance
-       FROM sales_orders so WHERE so.status NOT IN ('cancelled','reversed')
+       FROM sales_orders so WHERE NOT (so.is_opening AND so.status = 'pending') AND so.status NOT IN ('cancelled','reversed')
      ) po ON po.customer_id = c.id
      LEFT JOIN qaades q ON q.id = c.qaade_id
      WHERE 1=1 ${qaadeFilter}
@@ -185,7 +185,7 @@ router.get('/water-dashboard', requireRole(...PERM.PRODUCTION_VIEW), asyncHandle
       `SELECT c.name AS customer_name, SUM(per_order.balance) AS balance
        FROM (
          SELECT so.customer_id, so.total_amount - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.sales_order_id = so.id AND p.voided_at IS NULL), 0) AS balance
-         FROM sales_orders so WHERE so.status NOT IN ('cancelled','reversed')
+         FROM sales_orders so WHERE NOT (so.is_opening AND so.status = 'pending') AND so.status NOT IN ('cancelled','reversed')
        ) per_order
        JOIN customers c ON c.id = per_order.customer_id
        GROUP BY c.name HAVING SUM(per_order.balance) > 0

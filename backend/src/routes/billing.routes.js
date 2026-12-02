@@ -61,10 +61,11 @@ function findDepartment(key) { return DEPARTMENTS.find((d) => d.key === key); }
 // consistent with the order's real total_amount; nothing is re-derived
 // into a second number that could drift.
 function deptFractionSql(orderAlias, paramIdx) {
-  return `COALESCE((SELECT SUM(soi.subtotal) FROM sales_order_items soi
+  // an imported opening-balance invoice has no items: it is a Bottled Water debt (the old lists of the salesmen)
+  return `CASE WHEN ${orderAlias}.is_opening THEN (CASE WHEN 'Bottled Water' = ANY($${paramIdx}) THEN 1 ELSE 0 END) ELSE COALESCE((SELECT SUM(soi.subtotal) FROM sales_order_items soi
             JOIN products pr ON pr.id = soi.product_id JOIN categories cat ON cat.id = pr.category_id
             WHERE soi.sales_order_id = ${orderAlias}.id AND cat.name = ANY($${paramIdx}))
-          / NULLIF((SELECT SUM(soi2.subtotal) FROM sales_order_items soi2 WHERE soi2.sales_order_id = ${orderAlias}.id), 0), 0)`;
+          / NULLIF((SELECT SUM(soi2.subtotal) FROM sales_order_items soi2 WHERE soi2.sales_order_id = ${orderAlias}.id), 0), 0) END`;
 }
 // Scopes a raw SQL expression (referencing `orderAlias`) to the selected
 // department. paramIdx === null means "All" — the expression passes through
@@ -401,9 +402,9 @@ router.get('/customers/search', requireRole(...PERM.BILLING_VIEW, 'Cashier'), as
   const retailCategories = DEPARTMENTS.filter((d) => d.key !== 'bulk_water').flatMap((d) => d.categories);
   const deptIdx = isCashier ? (params.push(retailCategories), params.length) : resolveDeptParam(req, params);
   const retailInvoiceOnly = isCashier
-    ? `AND EXISTS (SELECT 1 FROM sales_order_items soi JOIN products pr ON pr.id = soi.product_id
+    ? `AND (so.is_opening OR EXISTS (SELECT 1 FROM sales_order_items soi JOIN products pr ON pr.id = soi.product_id
                    JOIN categories cat ON cat.id = pr.category_id
-                   WHERE soi.sales_order_id = so.id AND cat.name = ANY($${deptIdx}))`
+                   WHERE soi.sales_order_id = so.id AND cat.name = ANY($${deptIdx})))`
     : '';
   const lastPaymentRetailOnly = isCashier
     ? `AND EXISTS (SELECT 1 FROM sales_order_items soi JOIN products pr ON pr.id = soi.product_id
@@ -474,7 +475,8 @@ router.post('/payments', requireRole(...RECEIVE_PAYMENT_ROLES, ...CREW_ROLES), a
   if (crewTruck) {
     if (!dept || dept.key !== 'bottled_water') throw new ApiError(400, 'A truck collection is for bottled water');
     if (!['cash', 'mobile_money'].includes(method)) throw new ApiError(400, 'A truck collection is in cash or mobile money');
-    const { rows: sold } = await pool.query('SELECT 1 FROM sales_orders WHERE customer_id = $1 AND truck_id = $2 LIMIT 1', [customer_id, crewTruck.id]);
+    const { rows: sold } = await pool.query(`SELECT 1 FROM sales_orders so JOIN customers c ON c.id = so.customer_id
+       WHERE so.customer_id = $1 AND (so.truck_id = $2 OR (so.is_opening AND so.status = 'delivered' AND c.sales_rep_id = $3)) LIMIT 1`, [customer_id, crewTruck.id, req.user.id]);
     if (!sold.length) throw new ApiError(403, 'You can only collect from customers you sold to from your truck');
   }
 
@@ -484,18 +486,18 @@ router.post('/payments', requireRole(...RECEIVE_PAYMENT_ROLES, ...CREW_ROLES), a
     // against "Ice" can never be applied to a pure Bulk Water invoice.
     const deptFilterParams = dept ? [dept.categories] : [];
     const deptFilterSql = dept
-      ? `AND EXISTS (SELECT 1 FROM sales_order_items soi JOIN products pr ON pr.id = soi.product_id
+      ? `AND ((so.is_opening AND 'Bottled Water' = ANY($2)) OR EXISTS (SELECT 1 FROM sales_order_items soi JOIN products pr ON pr.id = soi.product_id
                      JOIN categories cat ON cat.id = pr.category_id
-                     WHERE soi.sales_order_id = so.id AND cat.name = ANY($2))`
+                     WHERE soi.sales_order_id = so.id AND cat.name = ANY($2)))`
       : '';
     // a truck collection is applied only to the invoices of that truck
-    const truckFilterSql = crewTruck ? `AND so.truck_id = $${deptFilterParams.length + 2}` : '';
+    const truckFilterSql = crewTruck ? `AND (so.truck_id = $${deptFilterParams.length + 2} OR (so.is_opening AND EXISTS (SELECT 1 FROM customers oc WHERE oc.id = so.customer_id AND oc.sales_rep_id = $${deptFilterParams.length + 3})))` : '';
     const { rows: openOrders } = await client.query(
-      `SELECT so.id, so.total_amount, ${BALANCE_SQL} AS balance
+      `SELECT so.id, so.total_amount, so.is_opening, ${BALANCE_SQL} AS balance
        FROM sales_orders so
        WHERE so.customer_id = $1 AND so.status NOT IN ('pending','cancelled','reversed') ${deptFilterSql} ${truckFilterSql}
-       ORDER BY so.order_date ASC, so.id ASC FOR UPDATE`,
-      [customer_id, ...deptFilterParams, ...(crewTruck ? [crewTruck.id] : [])]
+       ORDER BY so.is_opening DESC, so.order_date ASC, so.id ASC FOR UPDATE`,
+      [customer_id, ...deptFilterParams, ...(crewTruck ? [crewTruck.id, crewTruck.assigned_salesman_id === req.user.id || crewTruck.assigned_driver_id === req.user.id ? req.user.id : 0] : [])]
     );
     const withBalance = openOrders.filter((o) => Number(o.balance) > 0);
     if (!withBalance.length) {
@@ -530,7 +532,8 @@ router.post('/payments', requireRole(...RECEIVE_PAYMENT_ROLES, ...CREW_ROLES), a
       const paymentStatus = Number(totals[0].paid) >= Number(totals[0].total_amount) ? 'paid' : 'partial';
       await client.query(`UPDATE sales_orders SET payment_status = $1 WHERE id = $2`, [paymentStatus, order.id]);
 
-      await postJournalEntry(client, {
+      // a collection of an imported opening balance has its payment (receipt) number but no ledger entry: Finance posts the opening balances itself
+      if (!order.is_opening) await postJournalEntry(client, {
         entryDate: payment.payment_date, description: `Payment ${payment.transaction_hno} - Order #${order.id}${dept ? ` (${dept.label})` : ''}`,
         source: 'system', referenceType: 'payment', referenceId: payment.id, createdBy: req.user.id,
         lines: [

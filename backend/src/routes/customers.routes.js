@@ -111,7 +111,7 @@ router.get('/', requireRole(...CUSTOMER_READ_ROLES), asyncHandler(async (req, re
             ) AS bulk_water_price_per_liter,
             COALESCE(
               (SELECT SUM(so.total_amount - COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.sales_order_id = so.id AND p.voided_at IS NULL), 0))
-               FROM sales_orders so WHERE so.customer_id = c.id AND so.status NOT IN ('cancelled','reversed')),
+               FROM sales_orders so WHERE so.customer_id = c.id AND NOT (so.is_opening AND so.status = 'pending') AND so.status NOT IN ('cancelled','reversed')),
               0
             ) AS outstanding_balance,
             (SELECT MAX(so.order_date) FROM sales_orders so
@@ -187,7 +187,7 @@ router.get('/:id/statement', requireRole(...CUSTOMER_LEDGER_ROLES), asyncHandler
   const { rows: entries } = await pool.query(
     `SELECT entry_date, entry_type, reference, amount, sales_order_id, payment_id FROM (
        SELECT so.order_date AS entry_date, 'invoice' AS entry_type, COALESCE(so.invoice_hno, so.order_number) AS reference, so.total_amount AS amount, so.created_at AS sort_key, so.id AS sales_order_id, NULL::int AS payment_id
-       FROM sales_orders so WHERE so.customer_id = $1 AND so.status NOT IN ('cancelled','reversed')
+       FROM sales_orders so WHERE so.customer_id = $1 AND NOT (so.is_opening AND so.status = 'pending') AND so.status NOT IN ('cancelled','reversed')
        UNION ALL
        SELECT p.payment_date AS entry_date, 'payment' AS entry_type, COALESCE(p.transaction_hno, so.order_number) AS reference, -p.amount AS amount, (p.payment_date::timestamp AT TIME ZONE 'UTC') AS sort_key, so.id AS sales_order_id, p.id AS payment_id
        FROM payments p JOIN sales_orders so ON so.id = p.sales_order_id WHERE so.customer_id = $1 AND p.voided_at IS NULL

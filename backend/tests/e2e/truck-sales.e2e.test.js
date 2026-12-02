@@ -175,5 +175,13 @@ const { start } = require('./harness');
   r = await api('rep', 'GET', '/truck-sales/debtors'); rep('The opening balance of his customer (77) is in his debtors', r.s === 200 && r.d.some((d) => d.id === CU2 && d.owed >= 77), `[${r.s}] ${JSON.stringify(r.d)}`);
   r = await api('drv2', 'GET', '/truck-sales/debtors'); rep('...and not in the debtors of another truck', r.s === 200 && !r.d.some((d) => d.id === CU2));
 
+  // the salesman collects the opening balance of HIS customer (first, before the other invoices), the other truck's driver cannot
+  const opn = (await q(`select id from sales_orders where customer_id = $1 and is_opening`, [CU2]))[0];
+  r = await api('rep', 'POST', '/billing/payments', { customer_id: CU2, amount: 10, method: 'cash', department: 'bottled_water' });
+  rep('The salesman collects 10 of the opening balance of his customer: applied to the opening invoice first, with a payment number', r.s === 201 && r.d.applied === 10 && r.d.payments[0].sales_order_id === opn.id && /^HNO-TXN-/.test(r.d.payments[0].transaction_hno || ''), `[${r.s}] ${r.e} ${JSON.stringify(r.d)}`);
+  r = await api('drv2', 'POST', '/billing/payments', { customer_id: CU2, amount: 5, method: 'cash', department: 'bottled_water' }); rep('...the driver of another truck cannot (403)', r.s === 403, `[${r.s}] ${r.e}`);
+
+  await q(`update sales_orders set status = 'cancelled' where order_number like 'OB-TST-%' and status <> 'cancelled'`); // the opening balances of this run do not stay in the lists of the next run
+
   await finish();
 })().catch((e) => { console.log('ERR', String(e.stack || e.message).replace(/postgres(ql)?:\/\/\S+/gi, '<url>')); process.exit(1); });
