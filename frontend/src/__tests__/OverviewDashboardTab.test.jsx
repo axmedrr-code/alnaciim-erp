@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, fireEvent } from '@testing-library/react';
 import OverviewDashboardTab from '../pages/sales/OverviewDashboardTab';
 
 vi.mock('recharts', () => {
@@ -46,5 +46,22 @@ describe('Sales Overview Dashboard', () => {
     answer({ '/reports/cash-summary': () => ok({ total_collected: 0, sale_type_split: [] }), '/reports/debtors': () => Promise.reject({ message: 'Network Error' }) });
     render(<OverviewDashboardTab />);
     expect(await screen.findByText(/Could not load the dashboard: Network Error/)).toBeInTheDocument();
+  });
+
+  it('hides the debtors of the automated tests (E2E, TST…) unless asked; the total and the count follow', async () => {
+    const MIXED = { total_outstanding: 2825.5, debtors: [
+      { name: 'E2E Tank Customer 1', balance: 1300 }, { name: 'TST Walk-in 7', balance: 1400 }, { name: 'Acme Debtor', balance: 125.5 }] };
+    answer({ '/reports/cash-summary': () => ok({ total_collected: 0, sale_type_split: [] }), '/reports/debtors': () => ok(MIXED) });
+    render(<OverviewDashboardTab />);
+    expect(await screen.findByText('Acme Debtor')).toBeInTheDocument();
+    expect(screen.queryByText('E2E Tank Customer 1')).not.toBeInTheDocument();
+    expect(screen.queryByText('TST Walk-in 7')).not.toBeInTheDocument();
+    expect(screen.getAllByText('$125.50').length).toBeGreaterThan(0);
+    expect(screen.getByText('1 customers')).toBeInTheDocument();
+    expect(screen.getByText('· 2 hidden')).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText(/Show test data/));
+    expect(screen.getByText('E2E Tank Customer 1')).toBeInTheDocument();
+    expect(screen.getByText('$2825.50')).toBeInTheDocument();
+    expect(screen.getByText('3 customers')).toBeInTheDocument();
   });
 });
