@@ -344,6 +344,7 @@ function CustomerProfileDrawer({ customerId, onClose }) {
             columns={[
               { key: 'payment_date', header: 'Date' },
               { key: 'receipt_number', header: 'Receipt #' },
+              { key: 'reference_number', header: 'Book no.', render: (r) => r.reference_number || '—' },
               { key: 'amount', header: 'Amount', render: (r) => money(r.amount) },
               { key: 'method', header: 'Method' },
               { key: 'collector_name', header: 'Collector' }
@@ -515,8 +516,8 @@ export function ReceivePaymentTab() {
                   <option value="cheque">Cheque</option>
                 </select>
               </div>
-              <div className="form-field"><label>Reference Number</label><input value={referenceNumber} onChange={(e) => setReferenceNumber(e.target.value)} /></div>
-              <div className="form-field"><label>Payment Date</label><input type="date" value={paymentDate} onChange={(e) => setPaymentDate(e.target.value)} /></div>
+              <div className="form-field"><label>Receipt book no. / reference</label><input value={referenceNumber} onChange={(e) => setReferenceNumber(e.target.value)} placeholder="Number written in the customer's payment book" /></div>
+              <div className="form-field"><label>Date on the receipt (empty = today)</label><input type="date" value={paymentDate} onChange={(e) => setPaymentDate(e.target.value)} /></div>
               <div className="form-field span-2"><label>Notes</label><input value={notes} onChange={(e) => setNotes(e.target.value)} /></div>
             </div>
             <div className="form-actions">

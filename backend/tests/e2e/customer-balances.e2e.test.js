@@ -68,9 +68,11 @@ const { start } = require('./harness');
   rep('...and the first for the first', r.s === 201 && !!(await cust(nm('S1'), U.r1.id)) && !(await cust(nm('S2'), U.r1.id)), `[${r.s}] ${JSON.stringify(r.d)}`);
 
   // ---------- the Cashier collects: a payment (receipt) number, and still no accounting entry
-  r = await api('cash', 'POST', '/billing/payments', { customer_id: A.id, amount: 40, method: 'cash', department: 'bottled_water' });
+  r = await api('cash', 'POST', '/billing/payments', { customer_id: A.id, amount: 40, method: 'cash', department: 'bottled_water', reference_number: 'BK-0412', payment_date: '2026-11-20' });
   rep('The Cashier collects 40 in cash: a payment number of its own', r.s === 201 && r.d.applied === 40 && r.d.payments.length === 1 && /^HNO-TXN-/.test(r.d.payments[0].transaction_hno || ''), `[${r.s}] ${r.e} ${JSON.stringify(r.d)}`);
   const pay = r.d.payments[0];
+  rep('...with the receipt book number and the date written on the customer\'s receipt', pay.reference_number === 'BK-0412' && String(pay.payment_date).slice(0, 10) === '2026-11-20', JSON.stringify([pay.reference_number, pay.payment_date]));
+  r = await api('fin', 'GET', `/billing/customers/${A.id}/profile`); rep('...and the customer\'s payment history shows the book number', r.s === 200 && (r.d.payment_history || []).some((p) => p.reference_number === 'BK-0412' && /^HNO-TXN-/.test(p.receipt_number)), `[${r.s}]`);
   rep('...it is applied to the opening invoice, which is partly paid', Number(pay.amount) === 40 && pay.sales_order_id === oa[0].id && (await opening(A.id))[0].payment_status === 'partial');
   rep('...and the payment has no accounting entry (Finance posts the opening balances itself)', Number((await q(`select count(*) n from journal_entries where reference_type = 'payment' and reference_id = $1`, [pay.id]))[0].n) === 0);
   r = await api('sales', 'GET', `/customers/${A.id}/statement`); rep('The debt is 60', r.s === 200 && r.d.closing_balance === 60, JSON.stringify(r.d && r.d.closing_balance));
@@ -81,5 +83,7 @@ const { start } = require('./harness');
   const aud = (await q(`select new_value::text t from audit_logs where entity_type = 'bulk_import' order by id desc limit 1`))[0];
   rep('The imports are audited', aud && aud.t.includes('customer_balances'), aud && aud.t);
 
+  // leave nothing waiting behind: other suites (and the next run) must not see this run's unconfirmed opening invoices
+  await q(`update sales_orders set status = 'cancelled' where is_opening and status = 'pending' and customer_id in (select id from customers where name like 'TST CBL %')`);
   await finish();
 })().catch((e) => { console.log('ERR', String(e.stack || e.message).replace(/postgres(ql)?:\/\/\S+/gi, '<url>')); process.exit(1); });

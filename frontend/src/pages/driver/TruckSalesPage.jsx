@@ -166,6 +166,8 @@ function CollectTab({ tick, onCollected }) {
   const [open, setOpen] = useState(null);
   const [amount, setAmount] = useState('');
   const [method, setMethod] = useState('cash');
+  const [book, setBook] = useState('');
+  const [receiptDate, setReceiptDate] = useState('');
   const [message, setMessage] = useState(null);
   const [fail, setFail] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -173,10 +175,10 @@ function CollectTab({ tick, onCollected }) {
   async function collect(e, customer) {
     e.preventDefault(); setFail(null); setMessage(null); setBusy(true);
     try {
-      const { data } = await client.post('/billing/payments', { customer_id: customer.id, amount: Number(amount), method, department: 'bottled_water' });
+      const { data } = await client.post('/billing/payments', { customer_id: customer.id, amount: Number(amount), method, department: 'bottled_water', ...(book.trim() ? { reference_number: book.trim() } : {}), ...(receiptDate ? { payment_date: receiptDate } : {}) });
       const receipts = (data.data.payments || []).map((p) => p.transaction_hno).join(', ');
       setMessage(`Collected ${money(amount)} from ${customer.name}${receipts ? ` · receipt ${receipts}` : ''}`);
-      setOpen(null); setAmount(''); setVersion((v) => v + 1); onCollected();
+      setOpen(null); setAmount(''); setBook(''); setReceiptDate(''); setVersion((v) => v + 1); onCollected();
     } catch (err) { setFail(errText(err, 'Could not save the collection')); } finally { setBusy(false); }
   }
 
@@ -199,6 +201,10 @@ function CollectTab({ tick, onCollected }) {
                 <select aria-label="Method" value={method} onChange={(e) => setMethod(e.target.value)} style={{ marginTop: 6 }}>
                   <option value="cash">Cash</option><option value="mobile_money">Mobile money</option>
                 </select>
+                <input aria-label="Receipt book no." placeholder="Receipt book no. (from the customer's book)" value={book} maxLength={60} onChange={(e) => setBook(e.target.value)} style={{ marginTop: 6 }} />
+                <label className="muted" style={{ fontSize: 12, display: 'block', marginTop: 6 }}>Date on the receipt (empty = today)
+                  <input aria-label="Date on the receipt" type="date" value={receiptDate} max={new Date().toISOString().slice(0, 10)} onChange={(e) => setReceiptDate(e.target.value)} />
+                </label>
                 <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
                   <button className="btn" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Receive'}</button>
                   <button type="button" className="secondary" onClick={() => setOpen(null)}>Cancel</button>

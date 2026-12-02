@@ -172,6 +172,16 @@ describe('Truck Sales page (Driver and Sales Rep)', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('receipt HNO-TXN-1');
   });
 
+  it('sends the receipt book number and the date written on the customer\'s receipt', async () => {
+    await open();
+    fireEvent.click(screen.getByRole('tab', { name: 'Collect' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Collect from Hodan Shop' }));
+    fireEvent.change(screen.getByLabelText('Receipt book no.'), { target: { value: ' B-0412 ' } });
+    fireEvent.change(screen.getByLabelText('Date on the receipt'), { target: { value: '2026-11-20' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Receive' }));
+    await waitFor(() => expect(client.post).toHaveBeenCalledWith('/billing/payments', { customer_id: 9, amount: 60, method: 'cash', department: 'bottled_water', reference_number: 'B-0412', payment_date: '2026-11-20' }));
+  });
+
   it('Today shows the cash to hand over', async () => {
     await open();
     fireEvent.click(screen.getByRole('tab', { name: 'Today' }));
