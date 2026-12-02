@@ -75,7 +75,7 @@ const { start } = require('./harness');
   r = await api('rep2', 'GET', '/truck-sales/customers?q=TST TSL'); rep('Without a truck there is no customer search (403)', r.s === 403);
   const phone = `07${String(stamp).slice(-8)}`;
   r = await api('rep', 'POST', '/truck-sales/customers', { name: `TST Walk-in ${sfx}`, phone }); const NEW = r.d || {};
-  rep('The salesman registers a new customer on the spot: bottled water, cash only until a limit is set', r.s === 201 && NEW.hno && NEW.credit_limit === 0.01, `[${r.s}] ${r.e}`);
+  rep('The salesman registers a new customer on the spot: bottled water, cash only until a limit is set', r.s === 201 && NEW.hno === null && /^CUST-/.test(NEW.code) && NEW.credit_limit === 0.01, `[${r.s}] ${r.e}`);
   rep('...with business line bottled water and an audit entry', (await q('select business_line from customers where id=$1', [NEW.id]))[0].business_line === 'bottled_water' && Number((await q(`select count(*) n from audit_logs where entity_type='customer' and entity_id=$1`, [NEW.id]))[0].n) >= 1);
   rep('...and the customer is his (sales_rep_id)', (await q('select sales_rep_id from customers where id=$1', [NEW.id]))[0].sales_rep_id === U.rep.id);
   r = await api('rep', 'GET', `/truck-sales/customers?q=${encodeURIComponent(`TST Walk-in ${sfx}`)}`); rep('The salesman finds the customer he registered', r.s === 200 && r.d.some((c) => c.id === NEW.id));
