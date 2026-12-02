@@ -1,9 +1,12 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip, Legend } from 'recharts';
 import { DollarSign, ClipboardList, Truck, AlertTriangle } from 'lucide-react';
 import { useApi } from '../../components/useApi';
 import Table from '../../components/Table';
 import { buildProductLineMap, LINE_LABEL } from './productLines';
+
+// The rows of the automated tests (E2E, TST…) are hidden from the debtors of the dashboard unless asked (same rule as the sales reports).
+const TEST_NAME = /^(E2E|TST|UATWF|WSEP|PWB)\b/i;
 
 const LINE_COLOR = { bulk: '#0F5E75', bottled: '#14B8A6', ice: '#7dd3fc', other: '#cbd5e1' };
 
@@ -20,6 +23,12 @@ export default function OverviewDashboardTab() {
   const { rows: orders } = useApi('/sales/orders');
   const { rows: products } = useApi('/products?type=finished_good');
   const { rows: sales } = useApi('/reports/sales');
+
+  const [showTest, setShowTest] = useState(false);
+  const allDebtors = debtors ? debtors.debtors : null;
+  const shownDebtors = useMemo(() => (allDebtors && !showTest ? allDebtors.filter((d) => !TEST_NAME.test(String(d.name || '').trim())) : allDebtors), [allDebtors, showTest]);
+  const hiddenDebtors = allDebtors && shownDebtors ? allDebtors.length - shownDebtors.length : 0;
+  const totalOwed = shownDebtors ? shownDebtors.reduce((n, d) => n + Number(d.balance), 0) : 0;
 
   const lineMap = useMemo(() => buildProductLineMap(products), [products]);
   const revenueByLine = useMemo(() => {
@@ -62,8 +71,8 @@ export default function OverviewDashboardTab() {
         <div className="kpi-card">
           <div className="kpi-card__top"><div className="kpi-card__icon kpi-card__icon--danger"><AlertTriangle size={18} /></div></div>
           <div className="kpi-card__label">Outstanding Receivables</div>
-          <div className="kpi-card__value">${Number(debtors.total_outstanding).toFixed(2)}</div>
-          <div className="kpi-card__sub">{debtors.debtors.length} customers</div>
+          <div className="kpi-card__value">${totalOwed.toFixed(2)}</div>
+          <div className="kpi-card__sub">{shownDebtors.length} customers</div>
         </div>
       </div>
 
@@ -99,7 +108,12 @@ export default function OverviewDashboardTab() {
       </div>
 
       <div className="card">
-        <h3>Top Debtors</h3>
+        <h3>Top Debtors
+          <label style={{ fontWeight: 400, fontSize: 13, display: 'inline-flex', gap: 6, alignItems: 'center', marginLeft: 12 }}>
+            <input type="checkbox" checked={showTest} onChange={(e) => setShowTest(e.target.checked)} /> Show test data (E2E, TST…)
+            {!showTest && hiddenDebtors > 0 && <span className="muted">· {hiddenDebtors} hidden</span>}
+          </label>
+        </h3>
         <Table
           columns={[
             { key: 'hno', header: 'HNO', render: (r) => r.hno || '—' },
@@ -107,7 +121,7 @@ export default function OverviewDashboardTab() {
             { key: 'qaade_name', header: 'Route', render: (r) => r.qaade_name || '—' },
             { key: 'balance', header: 'Balance', render: (r) => `$${Number(r.balance).toFixed(2)}` }
           ]}
-          rows={debtors.debtors.slice(0, 8)}
+          rows={shownDebtors.slice(0, 8)}
           emptyText="No outstanding balances."
         />
       </div>
