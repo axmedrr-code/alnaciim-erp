@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Bell, AlertTriangle, Wrench, Truck, DollarSign } from 'lucide-react';
+import { Bell, AlertTriangle, Wrench, Truck, DollarSign, CheckCircle } from 'lucide-react';
 import { useApi } from './useApi';
+import { useCollectionNews } from './useCollectionNews';
 
 // Real alerts, not decorative ones — every item here is computed from data the
 // Dashboard already fetches (/reports/dashboard-summary), just surfaced persistently
@@ -18,7 +19,14 @@ export default function NotificationsBell() {
     return () => document.removeEventListener('mousedown', handleClick);
   }, []);
 
+  const news = useCollectionNews();
   const notifications = [];
+  if (news.rejected.length > 0) {
+    notifications.push({ icon: AlertTriangle, tone: 'danger', text: `${news.rejected.length} of your collections/sales rejected: open Truck Sales`, to: '/truck-sales' });
+  }
+  if (news.approved.length > 0) {
+    notifications.push({ icon: CheckCircle, tone: 'info', text: `${news.approved.length} of your collections/sales approved`, to: '/truck-sales' });
+  }
   if (summary) {
     if (summary.low_stock_count > 0) {
       notifications.push({ icon: AlertTriangle, tone: 'danger', text: `${summary.low_stock_count} item${summary.low_stock_count > 1 ? 's' : ''} below reorder level`, to: '/inventory' });
