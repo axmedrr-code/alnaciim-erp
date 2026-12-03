@@ -15,6 +15,7 @@ beforeEach(() => {
     if (u === '/truck-sales/my-truck') return send(TRUCK);
     if (u.startsWith('/truck-sales/customers')) return send([CUSTOMER]);
     if (u === '/truck-sales/debtors') return send([{ id: 9, name: 'Hodan Shop', hno: '88', phone: '064', owed: 60 }]);
+    if (u === '/truck-sales/my-collections') return send([{ id: 1, customer_name: 'Hodan Shop', receipt_number: 'HNO-TXN-1', book_number: 'B-7', amount: 25, approval_status: 'rejected', reject_reason: 'Money is not in the box' }, { id: 2, customer_name: 'Hodan Shop', receipt_number: 'HNO-TXN-2', amount: 10, approval_status: 'pending_manager' }]);
     if (u === '/truck-sales/today') return send({ invoices: 4, cash_sales: 300, credit_sales: 60, collected: 60, collected_cash: 25, to_hand_over: 325 });
     return send([]);
   });
@@ -207,6 +208,15 @@ describe('Truck Sales page (Driver and Sales Rep)', () => {
     await open();
     fireEvent.click(screen.getByRole('tab', { name: 'Collect' }));
     expect(await screen.findByText(/CUST-0009/)).toBeInTheDocument();
+  });
+
+  it('Today shows what happened to the money collected: waiting, or rejected with the reason', async () => {
+    await open();
+    fireEvent.click(screen.getByRole('tab', { name: 'Today' }));
+    const box = await screen.findByLabelText('My collections');
+    expect(box).toHaveTextContent('Rejected: Money is not in the box');
+    expect(box).toHaveTextContent('book B-7');
+    expect(box).toHaveTextContent('Waiting for the Sales Manager');
   });
 
   it('Today shows the cash to hand over', async () => {

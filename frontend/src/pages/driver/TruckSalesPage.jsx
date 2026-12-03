@@ -226,8 +226,11 @@ function CollectTab({ tick, onCollected }) {
   );
 }
 
+const STATUS_TEXT = { pending_manager: 'Waiting for the Sales Manager', pending_cashier: 'Waiting for the Cashier', approved: 'Approved', rejected: 'Rejected' };
+
 function TodayTab({ tick }) {
   const { rows: t, error, reload } = useApi('/truck-sales/today', [tick]);
+  const { rows: mine } = useApi('/truck-sales/my-collections', [tick]);
   if (error && !t) return <LoadFailed error={error} onRetry={reload} />;
   if (!t) return <p className="muted">Loading…</p>;
   return (
@@ -240,6 +243,19 @@ function TodayTab({ tick }) {
         <span>Cash to hand over</span><span aria-label="Cash to hand over">{money(t.to_hand_over)}</span>
       </div>
       <p className="muted" style={{ fontSize: 12 }}>Cash sales plus the cash you collected. Credit sales and mobile money are not cash in hand.</p>
+      {mine && mine.length > 0 && (
+        <section className="card" aria-label="My collections" style={{ marginTop: 12 }}>
+          <h3 style={{ marginTop: 0 }}>My collections</h3>
+          {mine.map((c) => (
+            <div key={c.id} style={{ borderTop: '1px solid var(--border)', padding: '6px 0' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                <span>{c.customer_name} <span className="muted">· {c.receipt_number}{c.book_number ? ` · book ${c.book_number}` : ''}</span></span>
+                <strong>{money(c.amount)}</strong>
+              </div>
+              <div className="muted" style={{ fontSize: 12 }}>{STATUS_TEXT[c.approval_status] || c.approval_status}{c.approval_status === 'rejected' && c.reject_reason ? `: ${c.reject_reason}` : ''}</div>
+            </div>))}
+        </section>
+      )}
     </section>
   );
 }
