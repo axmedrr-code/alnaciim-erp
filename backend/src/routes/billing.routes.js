@@ -516,9 +516,9 @@ router.post('/payments', requireRole(...RECEIVE_PAYMENT_ROLES, ...CREW_ROLES), a
       const applyAmount = Math.min(remaining, Number(order.balance));
       const transactionHno = await nextHno(client, 'transaction');
       const { rows: payRows } = await client.query(
-        `INSERT INTO payments (sales_order_id, amount, payment_date, method, reference_number, transaction_hno, recorded_by, bank_account_id, notes)
-         VALUES ($1,$2,COALESCE($3, CURRENT_DATE),$4,$5,$6,$7,$8,$9) RETURNING *`,
-        [order.id, applyAmount, payment_date || null, method, reference_number || null, transactionHno, req.user.id, bank_account_id || null, notes || null]
+        `INSERT INTO payments (sales_order_id, amount, payment_date, method, reference_number, transaction_hno, recorded_by, bank_account_id, notes, approval_status)
+         VALUES ($1,$2,COALESCE($3, CURRENT_DATE),$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
+        [order.id, applyAmount, payment_date || null, method, reference_number || null, transactionHno, req.user.id, bank_account_id || null, notes || null, crewTruck ? 'pending_manager' : 'approved']
       );
       const payment = payRows[0];
       paymentsCreated.push(payment);
@@ -533,7 +533,8 @@ router.post('/payments', requireRole(...RECEIVE_PAYMENT_ROLES, ...CREW_ROLES), a
       await client.query(`UPDATE sales_orders SET payment_status = $1 WHERE id = $2`, [paymentStatus, order.id]);
 
       // a collection of an imported opening balance has its payment (receipt) number but no ledger entry: Finance posts the opening balances itself
-      if (!order.is_opening) await postJournalEntry(client, {
+      // ...and the money a truck crew collected has no entry either until the Sales Manager has confirmed it and the Cashier has checked it (see /payment-approvals)
+      if (!order.is_opening && !crewTruck) await postJournalEntry(client, {
         entryDate: payment.payment_date, description: `Payment ${payment.transaction_hno} - Order #${order.id}${dept ? ` (${dept.label})` : ''}`,
         source: 'system', referenceType: 'payment', referenceId: payment.id, createdBy: req.user.id,
         lines: [
@@ -553,6 +554,109 @@ router.post('/payments', requireRole(...RECEIVE_PAYMENT_ROLES, ...CREW_ROLES), a
   });
 
   res.status(201).json({ data: result, error: null });
+}));
+
+// ---------------------------------------------------------------------
+// Collections of the truck crews: the Sales Manager confirms them, then the Cashier checks the money (cash in hand, a bank account, mobile money)
+// and approves; only the approval posts the accounting entry. A rejection (with its reason) voids the payment, so the customer owes it again.
+// ---------------------------------------------------------------------
+const APPROVAL_VIEW_ROLES = ['Admin', 'Sales Manager', 'Cashier'];
+const STAGE1_ROLES = ['Admin', 'Sales Manager'];
+const STAGE2_ROLES = ['Admin', 'Cashier'];
+const idsOf = (body) => {
+  const ids = Array.isArray(body && body.ids) ? [...new Set(body.ids.map(Number).filter((n) => Number.isInteger(n) && n > 0))] : [];
+  if (!ids.length || ids.length > 500) throw new ApiError(400, 'Choose 1 to 500 collections');
+  return ids;
+};
+
+router.get('/payment-approvals', requireRole(...APPROVAL_VIEW_ROLES), asyncHandler(async (req, res) => {
+  const stage = ['manager', 'cashier', 'done'].includes(req.query.stage) ? req.query.stage : (req.user.role === 'Cashier' ? 'cashier' : 'manager');
+  const where = stage === 'manager' ? `p.approval_status = 'pending_manager'` : stage === 'cashier' ? `p.approval_status = 'pending_cashier'`
+    : `p.approval_status IN ('approved','rejected') AND (p.manager_confirmed_at IS NOT NULL OR p.rejected_at IS NOT NULL) AND p.payment_date >= CURRENT_DATE - 30`;
+  const { rows } = await pool.query(
+    `SELECT p.id, p.transaction_hno AS receipt_number, p.amount::float AS amount, p.method, p.reference_number AS book_number, p.payment_date, p.approval_status, p.reject_reason,
+            p.recorded_by AS collector_id, u.full_name AS collector_name, c.id AS customer_id, c.name AS customer_name, so.invoice_hno,
+            p.manager_confirmed_at, mu.full_name AS manager_name, p.cashier_approved_at, p.notes
+     FROM payments p JOIN sales_orders so ON so.id = p.sales_order_id JOIN customers c ON c.id = so.customer_id
+     JOIN users u ON u.id = p.recorded_by LEFT JOIN users mu ON mu.id = p.manager_confirmed_by
+     WHERE ${where} ORDER BY u.full_name, p.payment_date, p.id LIMIT 1000`);
+  res.json({ data: rows, error: null });
+}));
+
+router.post('/payment-approvals/confirm', requireRole(...STAGE1_ROLES), asyncHandler(async (req, res) => {
+  const ids = idsOf(req.body);
+  const done = await withTransaction(async (client) => {
+    const { rows } = await client.query(
+      `UPDATE payments SET approval_status = 'pending_cashier', manager_confirmed_by = $2, manager_confirmed_at = now()
+       WHERE id = ANY($1::int[]) AND approval_status = 'pending_manager' AND voided_at IS NULL RETURNING id, amount::float AS amount`, [ids, req.user.id]);
+    await logAudit(client, { userId: req.user.id, action: 'UPDATE', entityType: 'payment_approval', entityId: rows[0] ? rows[0].id : ids[0], newValue: { stage: 'manager_confirmed', ids: rows.map((r) => r.id) } });
+    return rows;
+  });
+  res.json({ data: { confirmed: done.length, total: Math.round(done.reduce((n, r) => n + r.amount, 0) * 100) / 100 }, error: null });
+}));
+
+// where the Cashier can say the money is: the cash in hand or one of the bank / mobile money accounts
+router.get('/payment-destinations', requireRole(...STAGE2_ROLES), asyncHandler(async (req, res) => {
+  const { rows } = await pool.query('SELECT id, name, bank_name FROM bank_accounts ORDER BY name');
+  res.json({ data: { cash: true, bank_accounts: rows }, error: null });
+}));
+
+router.post('/payment-approvals/approve', requireRole(...STAGE2_ROLES), asyncHandler(async (req, res) => {
+  const ids = idsOf(req.body);
+  const toCash = req.body.destination === 'cash';
+  const bankId = toCash ? null : Number(req.body.bank_account_id);
+  if (!toCash && !(Number.isInteger(bankId) && bankId > 0)) throw new ApiError(400, 'Say where the money is: cash in hand, or a bank / mobile money account');
+  const done = await withTransaction(async (client) => {
+    if (!toCash && !(await client.query('SELECT 1 FROM bank_accounts WHERE id = $1', [bankId])).rows.length) throw new ApiError(400, 'That bank account does not exist');
+    const { rows: pays } = await client.query(
+      `SELECT p.*, so.customer_id, so.is_opening FROM payments p JOIN sales_orders so ON so.id = p.sales_order_id
+       WHERE p.id = ANY($1::int[]) AND p.approval_status = 'pending_cashier' AND p.voided_at IS NULL ORDER BY p.id FOR UPDATE OF p`, [ids]);
+    const arAcct = await getAccountByCode(client, '1100');
+    const cashOrBankAcct = await resolveCashOrBankAccount(client, toCash ? 'cash' : 'bank_transfer', bankId);
+    for (const p of pays) {
+      const method = toCash ? 'cash' : (p.method === 'mobile_money' ? 'mobile_money' : 'bank_transfer');
+      await client.query(
+        `UPDATE payments SET approval_status = 'approved', cashier_approved_by = $2, cashier_approved_at = now(), method = $3, bank_account_id = $4 WHERE id = $1`,
+        [p.id, req.user.id, method, bankId]);
+      if (!p.is_opening) await postJournalEntry(client, {
+        entryDate: p.payment_date, description: `Payment ${p.transaction_hno} - Order #${p.sales_order_id} (truck collection)`,
+        source: 'system', referenceType: 'payment', referenceId: p.id, createdBy: req.user.id,
+        lines: [
+          { accountId: cashOrBankAcct, debit: Number(p.amount), credit: 0 },
+          { accountId: arAcct.id, debit: 0, credit: Number(p.amount), customerId: p.customer_id }
+        ]
+      });
+      await logAudit(client, { userId: req.user.id, action: 'UPDATE', entityType: 'payment', entityId: p.id, oldValue: { approval_status: 'pending_cashier' }, newValue: { approval_status: 'approved', method, bank_account_id: bankId } });
+    }
+    return pays;
+  });
+  res.json({ data: { approved: done.length, total: Math.round(done.reduce((n, r) => n + Number(r.amount), 0) * 100) / 100 }, error: null });
+}));
+
+router.post('/payment-approvals/reject', requireRole(...APPROVAL_VIEW_ROLES), asyncHandler(async (req, res) => {
+  const ids = idsOf(req.body);
+  const reason = String((req.body && req.body.reason) || '').trim();
+  if (reason.length < 3 || reason.length > 300) throw new ApiError(400, 'Write why it is rejected (3 to 300 characters)');
+  const done = await withTransaction(async (client) => {
+    // the Sales Manager rejects what waits for him, the Cashier what waits for her; the Admin both
+    const stages = [];
+    if (STAGE1_ROLES.includes(req.user.role)) stages.push('pending_manager');
+    if (STAGE2_ROLES.includes(req.user.role)) stages.push('pending_cashier');
+    const { rows } = await client.query(
+      `UPDATE payments SET approval_status = 'rejected', rejected_by = $2, rejected_at = now(), reject_reason = $3, voided_at = now(), voided_by = $2, void_reason = $4
+       WHERE id = ANY($1::int[]) AND approval_status = ANY($5::text[]) AND voided_at IS NULL RETURNING id, sales_order_id, amount::float AS amount`,
+      [ids, req.user.id, reason, `Rejected: ${reason}`, stages]);
+    for (const orderId of [...new Set(rows.map((r) => r.sales_order_id))]) {
+      await client.query(
+        `UPDATE sales_orders so SET payment_status = CASE
+             WHEN COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.sales_order_id = so.id AND p.voided_at IS NULL), 0) >= so.total_amount THEN 'paid'
+             WHEN COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.sales_order_id = so.id AND p.voided_at IS NULL), 0) > 0 THEN 'partial' ELSE 'unpaid' END
+         WHERE so.id = $1`, [orderId]);
+    }
+    await logAudit(client, { userId: req.user.id, action: 'UPDATE', entityType: 'payment_approval', entityId: rows[0] ? rows[0].id : ids[0], newValue: { stage: 'rejected', reason, ids: rows.map((r) => r.id) } });
+    return rows;
+  });
+  res.json({ data: { rejected: done.length, total: Math.round(done.reduce((n, r) => n + r.amount, 0) * 100) / 100 }, error: null });
 }));
 
 // Edit is deliberately narrow — never the amount (that would silently
