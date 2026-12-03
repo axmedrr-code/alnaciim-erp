@@ -116,7 +116,7 @@ router.get('/today', requireRole(...ROLES), asyncHandler(async (req, res) => {
 // What happened to the money this user collected: waiting for the Sales Manager, waiting for the Cashier, approved, or rejected (with the reason)
 router.get('/my-collections', requireRole(...ROLES), asyncHandler(async (req, res) => {
   const { rows } = await pool.query(
-    `SELECT p.id, p.transaction_hno AS receipt_number, p.amount::float AS amount, p.method, p.reference_number AS book_number, p.payment_date, p.approval_status, p.reject_reason, c.name AS customer_name
+    `SELECT p.id, p.transaction_hno AS receipt_number, p.amount::float AS amount, p.method, p.reference_number AS book_number, p.payment_date, p.approval_status, p.reject_reason, c.name AS customer_name, (so.sale_type = 'cash' AND NOT so.is_opening) AS is_sale
      FROM payments p JOIN sales_orders so ON so.id = p.sales_order_id JOIN customers c ON c.id = so.customer_id
      WHERE p.recorded_by = $1 AND p.payment_date >= CURRENT_DATE - 30 ORDER BY p.id DESC LIMIT 100`, [req.user.id]);
   res.json({ data: rows, error: null });

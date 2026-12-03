@@ -249,7 +249,7 @@ function TodayTab({ tick }) {
           {mine.map((c) => (
             <div key={c.id} style={{ borderTop: '1px solid var(--border)', padding: '6px 0' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-                <span>{c.customer_name} <span className="muted">· {c.receipt_number}{c.book_number ? ` · book ${c.book_number}` : ''}</span></span>
+                <span>{c.customer_name} <span className="muted">· {c.is_sale ? 'cash sale ' : ''}{c.receipt_number}{c.book_number ? ` · book ${c.book_number}` : ''}</span></span>
                 <strong>{money(c.amount)}</strong>
               </div>
               <div className="muted" style={{ fontSize: 12 }}>{STATUS_TEXT[c.approval_status] || c.approval_status}{c.approval_status === 'rejected' && c.reject_reason ? `: ${c.reject_reason}` : ''}</div>

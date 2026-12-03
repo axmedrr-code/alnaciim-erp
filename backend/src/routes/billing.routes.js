@@ -575,7 +575,7 @@ router.get('/payment-approvals', requireRole(...APPROVAL_VIEW_ROLES), asyncHandl
     : `p.approval_status IN ('approved','rejected') AND (p.manager_confirmed_at IS NOT NULL OR p.rejected_at IS NOT NULL) AND p.payment_date >= CURRENT_DATE - 30`;
   const { rows } = await pool.query(
     `SELECT p.id, p.transaction_hno AS receipt_number, p.amount::float AS amount, p.method, p.reference_number AS book_number, p.payment_date, p.approval_status, p.reject_reason,
-            p.recorded_by AS collector_id, u.full_name AS collector_name, c.id AS customer_id, c.name AS customer_name, so.invoice_hno,
+            p.recorded_by AS collector_id, u.full_name AS collector_name, c.id AS customer_id, c.name AS customer_name, so.invoice_hno, (so.sale_type = 'cash' AND NOT so.is_opening) AS is_sale,
             p.manager_confirmed_at, mu.full_name AS manager_name, p.cashier_approved_at, p.notes
      FROM payments p JOIN sales_orders so ON so.id = p.sales_order_id JOIN customers c ON c.id = so.customer_id
      JOIN users u ON u.id = p.recorded_by LEFT JOIN users mu ON mu.id = p.manager_confirmed_by
@@ -609,21 +609,24 @@ router.post('/payment-approvals/approve', requireRole(...STAGE2_ROLES), asyncHan
   const done = await withTransaction(async (client) => {
     if (!toCash && !(await client.query('SELECT 1 FROM bank_accounts WHERE id = $1', [bankId])).rows.length) throw new ApiError(400, 'That bank account does not exist');
     const { rows: pays } = await client.query(
-      `SELECT p.*, so.customer_id, so.is_opening FROM payments p JOIN sales_orders so ON so.id = p.sales_order_id
+      `SELECT p.*, so.customer_id, so.is_opening, so.sale_type, so.cost_center_id, so.project_id FROM payments p JOIN sales_orders so ON so.id = p.sales_order_id
        WHERE p.id = ANY($1::int[]) AND p.approval_status = 'pending_cashier' AND p.voided_at IS NULL ORDER BY p.id FOR UPDATE OF p`, [ids]);
     const arAcct = await getAccountByCode(client, '1100');
+    const revenueAcct = await getAccountByCode(client, '4000');
     const cashOrBankAcct = await resolveCashOrBankAccount(client, toCash ? 'cash' : 'bank_transfer', bankId);
     for (const p of pays) {
       const method = toCash ? 'cash' : (p.method === 'mobile_money' ? 'mobile_money' : 'bank_transfer');
       await client.query(
         `UPDATE payments SET approval_status = 'approved', cashier_approved_by = $2, cashier_approved_at = now(), method = $3, bank_account_id = $4 WHERE id = $1`,
         [p.id, req.user.id, method, bankId]);
+      const isSale = p.sale_type === 'cash' && !p.is_opening; // the money of a cash sale from the truck: the sale itself reaches Finance now (cash against revenue)
       if (!p.is_opening) await postJournalEntry(client, {
-        entryDate: p.payment_date, description: `Payment ${p.transaction_hno} - Order #${p.sales_order_id} (truck collection)`,
+        entryDate: p.payment_date, description: isSale ? `Sale - Order #${p.sales_order_id} (truck cash sale ${p.transaction_hno})` : `Payment ${p.transaction_hno} - Order #${p.sales_order_id} (truck collection)`,
         source: 'system', referenceType: 'payment', referenceId: p.id, createdBy: req.user.id,
         lines: [
-          { accountId: cashOrBankAcct, debit: Number(p.amount), credit: 0 },
-          { accountId: arAcct.id, debit: 0, credit: Number(p.amount), customerId: p.customer_id }
+          { accountId: cashOrBankAcct, debit: Number(p.amount), credit: 0, ...(isSale ? { costCenterId: p.cost_center_id, projectId: p.project_id } : {}) },
+          isSale ? { accountId: revenueAcct.id, debit: 0, credit: Number(p.amount), costCenterId: p.cost_center_id, projectId: p.project_id }
+                 : { accountId: arAcct.id, debit: 0, credit: Number(p.amount), customerId: p.customer_id }
         ]
       });
       await logAudit(client, { userId: req.user.id, action: 'UPDATE', entityType: 'payment', entityId: p.id, oldValue: { approval_status: 'pending_cashier' }, newValue: { approval_status: 'approved', method, bank_account_id: bankId } });
@@ -644,8 +647,22 @@ router.post('/payment-approvals/reject', requireRole(...APPROVAL_VIEW_ROLES), as
     if (STAGE2_ROLES.includes(req.user.role)) stages.push('pending_cashier');
     const { rows } = await client.query(
       `UPDATE payments SET approval_status = 'rejected', rejected_by = $2, rejected_at = now(), reject_reason = $3, voided_at = now(), voided_by = $2, void_reason = $4
-       WHERE id = ANY($1::int[]) AND approval_status = ANY($5::text[]) AND voided_at IS NULL RETURNING id, sales_order_id, amount::float AS amount`,
+       WHERE id = ANY($1::int[]) AND approval_status = ANY($5::text[]) AND voided_at IS NULL RETURNING id, sales_order_id, amount::float AS amount, transaction_hno, payment_date`,
       [ids, req.user.id, reason, `Rejected: ${reason}`, stages]);
+    // a rejected cash sale from a truck is still a sale (the cartons left): it becomes a debt, so Finance books it as a credit sale (receivable against revenue)
+    for (const r of rows) {
+      const o = (await client.query('SELECT customer_id, sale_type, is_opening, cost_center_id, project_id FROM sales_orders WHERE id = $1', [r.sales_order_id])).rows[0];
+      if (!o || o.sale_type !== 'cash' || o.is_opening) continue;
+      const [ar, rev] = [await getAccountByCode(client, '1100'), await getAccountByCode(client, '4000')];
+      await postJournalEntry(client, {
+        entryDate: r.payment_date, description: `Sale - Order #${r.sales_order_id} (truck cash sale ${r.transaction_hno} rejected: the customer owes it)`,
+        source: 'system', referenceType: 'payment', referenceId: r.id, createdBy: req.user.id,
+        lines: [
+          { accountId: ar.id, debit: r.amount, credit: 0, customerId: o.customer_id, costCenterId: o.cost_center_id, projectId: o.project_id },
+          { accountId: rev.id, debit: 0, credit: r.amount, costCenterId: o.cost_center_id, projectId: o.project_id }
+        ]
+      });
+    }
     for (const orderId of [...new Set(rows.map((r) => r.sales_order_id))]) {
       await client.query(
         `UPDATE sales_orders so SET payment_status = CASE
