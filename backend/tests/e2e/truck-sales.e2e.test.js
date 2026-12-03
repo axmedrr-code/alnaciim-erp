@@ -226,6 +226,26 @@ const { start } = require('./harness');
   await api('sales', 'POST', '/billing/payment-approvals/confirm', { ids: [PD.id] });
   r = await api('cash', 'POST', '/billing/payment-approvals/reject', { ids: [PD.id], reason: 'The money is not in the cash box' }); rep('The Cashier rejects what she cannot find (the money is not there)', r.s === 200 && r.d.rejected === 1 && (await entriesOf(PD.id)).length === 0, `[${r.s}] ${r.e}`);
   r = await api('sales', 'GET', '/billing/payment-approvals?stage=done'); rep('The history shows the approved and the rejected', r.s === 200 && r.d.some((x) => x.id === PA.id && x.approval_status === 'approved') && r.d.some((x) => x.id === PD.id && x.approval_status === 'rejected'), `[${r.s}]`);
+
+  // ---------- a CASH SALE from the truck waits the same way: the cartons leave at once, the money (and its entry) after the two checks
+  const revOf = async (payId) => q(`select a.code, jl.credit::float c from journal_entries je join journal_lines jl on jl.journal_entry_id = je.id join chart_of_accounts a on a.id = jl.account_id where je.reference_type = 'payment' and je.reference_id = $1 and jl.credit > 0`, [payId]);
+  const orderEntries = async (orderId) => q(`select count(*)::int n from journal_entries where reference_type = 'sales_order' and reference_id = $1`, [orderId]);
+  r = await sale('rep', { items: [{ product_id: BOT, quantity: 3 }] }); const CS = r.d || {};
+  const csPay = (await q('select id, approval_status, amount::float a from payments where sales_order_id = $1', [CS.id]))[0] || {};
+  rep('A cash sale by the salesman: invoice paid, cartons out, but the payment waits for the Sales Manager and Finance has NO entry', r.s === 201 && CS.payment_status === 'paid' && csPay.approval_status === 'pending_manager' && csPay.a === 60 && (await orderEntries(CS.id))[0].n === 0 && (await entriesOf(csPay.id)).length === 0, `[${r.s}] ${r.e} ${JSON.stringify(csPay)}`);
+  r = await api('sales', 'GET', '/billing/payment-approvals?stage=manager'); rep('The Sales Manager sees it marked as a cash sale', r.s === 200 && r.d.some((x) => x.id === csPay.id && x.is_sale === true && x.amount === 60), `[${r.s}]`);
+  r = await api('rep', 'GET', '/truck-sales/my-collections'); rep('...and the salesman sees it as waiting, as a sale', r.s === 200 && r.d.some((x) => x.id === csPay.id && x.is_sale === true && x.approval_status === 'pending_manager'));
+  await api('sales', 'POST', '/billing/payment-approvals/confirm', { ids: [csPay.id] });
+  r = await api('cash', 'POST', '/billing/payment-approvals/approve', { ids: [csPay.id], destination: 'bank', bank_account_id: bank.id });
+  ent = await entriesOf(csPay.id); const rv = await revOf(csPay.id);
+  rep('The Cashier approves it to a bank account: Finance books debit the account 60 against revenue (4000) 60', r.s === 200 && r.d.approved === 1 && ent.length === 1 && ent[0].code === bank.code && ent[0].d === 60 && rv.length === 1 && rv[0].code === '4000' && rv[0].c === 60, `[${r.s}] ${r.e} ${JSON.stringify([ent, rv])}`);
+  r = await sale('rep', { items: [{ product_id: BOT, quantity: 1 }] }); const CS2 = r.d || {};
+  const cs2Pay = (await q('select id from payments where sales_order_id = $1', [CS2.id]))[0];
+  r = await api('sales', 'POST', '/billing/payment-approvals/reject', { ids: [cs2Pay.id], reason: 'He did not give the money' });
+  const cs2 = (await q('select so.payment_status from sales_orders so where so.id = $1', [CS2.id]))[0]; const ent2 = await entriesOf(cs2Pay.id); const rv2 = await revOf(cs2Pay.id);
+  rep('A rejected cash sale stays a sale: unpaid, the customer owes it, and Finance books it as a debt (receivable 1100 against revenue 4000)', r.s === 200 && cs2.payment_status === 'unpaid' && ent2.length === 1 && ent2[0].code === '1100' && ent2[0].d === 20 && rv2[0].code === '4000', `[${r.s}] ${r.e} ${JSON.stringify([cs2, ent2, rv2])}`);
+  r = await api('cash', 'POST', '/retail/sales', { customer_id: CU, department: 'bottled_water', warehouse_id: C1, payment_type: 'cash', items: [{ product_id: BOT, quantity: 1, unit_price: 20 }] });
+  rep('A cash sale rung by the Cashier herself is not held (approved at once, entry at once)', r.s === 201 && (await q('select approval_status from payments where sales_order_id = $1', [r.d.id]))[0].approval_status === 'approved' && (await orderEntries(r.d.id))[0].n === 1, `[${r.s}] ${r.e}`);
   rep('The ledger is balanced', await gl());
 
   await q(`update sales_orders set status = 'cancelled' where order_number like 'OB-TST-%' and status <> 'cancelled'`); // the opening balances of this run do not stay in the lists of the next run

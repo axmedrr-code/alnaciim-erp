@@ -41,11 +41,11 @@ function Waiting({ title, hint, stage, canAct, actLabel, onAct, destinations, re
             <div key={name} style={{ marginBottom: 12 }}>
               <strong>{name}</strong> <span className="muted">· {items.length} collection(s) · {money(items.reduce((n, r) => n + r.amount, 0))}</span>
               <table className="simple-table" style={{ width: '100%' }} aria-label={`Collections of ${name}`}>
-                <thead><tr><th /><th>Date</th><th>Customer</th><th>Receipt #</th><th>Book no.</th><th>Method</th><th>Amount</th></tr></thead>
+                <thead><tr><th /><th>Date</th><th>Customer</th><th>Receipt #</th><th>Type</th><th>Book no.</th><th>Method</th><th>Amount</th></tr></thead>
                 <tbody>{items.map((r) => (
                   <tr key={r.id}>
                     <td><input type="checkbox" aria-label={`Select ${r.receipt_number}`} checked={!!picked[r.id]} onChange={(e) => setPicked({ ...picked, [r.id]: e.target.checked })} /></td>
-                    <td>{day(r.payment_date)}</td><td>{r.customer_name}</td><td>{r.receipt_number}</td><td>{r.book_number || '—'}</td><td>{METHOD[r.method] || r.method}</td><td>{money(r.amount)}</td>
+                    <td>{day(r.payment_date)}</td><td>{r.customer_name}</td><td>{r.receipt_number}</td><td>{r.is_sale ? 'Cash sale' : 'Collection'}</td><td>{r.book_number || '—'}</td><td>{METHOD[r.method] || r.method}</td><td>{money(r.amount)}</td>
                   </tr>))}</tbody>
               </table>
             </div>))}
@@ -91,7 +91,7 @@ export default function CollectionApprovalsTab() {
 
   return (
     <div>
-      <p className="muted">Money collected by the Drivers and Sales Reps from their trucks. The Sales Manager confirms it, then the Cashier checks where the money is and approves it; only then does it reach Finance.</p>
+      <p className="muted">Money the Drivers and Sales Reps take on their trucks (cash sales and collected debts). The Sales Manager confirms it, then the Cashier checks where the money is and approves it; only then does it reach Finance.</p>
       {message && <div className="success-box" role="status">{message}</div>}
       {error && <div className="error-box" role="alert">{String(error)}</div>}
       {isManager && <Waiting title="Waiting for the Sales Manager" hint="Confirm what the salesperson says he collected, or reject it with the reason." stage="manager" canAct actLabel="Confirm selected" onAct={confirm} reload={reloadHistory} setMessage={setMessage} setError={setError} />}

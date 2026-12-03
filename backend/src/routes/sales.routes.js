@@ -133,7 +133,7 @@ function assertValidOrderAmounts({ items, discount, tax, deliveryFee }) {
 async function createSalesOrderFromItems(client, {
   customerId, deliveryDate, items, discount, tax, deliveryFee, notes,
   saleType, cashPaymentMethod, costCenterIdInput, projectId, actorId, actorRole,
-  customerTankId, priority
+  customerTankId, priority, deferApproval
 }) {
   assertValidOrderAmounts({ items, discount, tax, deliveryFee });
   const { rows: customerRows } = await client.query('SELECT * FROM customers WHERE id = $1', [customerId]);
@@ -189,9 +189,9 @@ async function createSalesOrderFromItems(client, {
   if (saleType === 'cash' && totalAmount > 0) {
     const transactionHno = await nextHno(client, 'transaction');
     await client.query(
-      `INSERT INTO payments (sales_order_id, amount, method, transaction_hno, recorded_by)
-       VALUES ($1,$2,$3,$4,$5)`,
-      [order.id, totalAmount, cashPaymentMethod, transactionHno, actorId]
+      `INSERT INTO payments (sales_order_id, amount, method, transaction_hno, recorded_by, approval_status)
+       VALUES ($1,$2,$3,$4,$5,$6)`,
+      [order.id, totalAmount, cashPaymentMethod, transactionHno, actorId, deferApproval ? 'pending_manager' : 'approved']
     );
     const { rows: updated } = await client.query(
       `UPDATE sales_orders SET payment_status = 'paid' WHERE id = $1 RETURNING *`,
@@ -204,7 +204,8 @@ async function createSalesOrderFromItems(client, {
   // (nothing about a cash sale is ever "draft"). Credit sales, on the other hand, don't
   // touch the ledger until they're approved (see PUT /orders/:id/approve below) — that
   // deliberate gap is what makes a pending credit order genuinely safe to edit or delete.
-  if (saleType === 'cash' && totalAmount > 0) {
+  // (a cash sale from a truck is the exception: its entry waits for the Sales Manager and the Cashier, see /billing/payment-approvals)
+  if (saleType === 'cash' && totalAmount > 0 && !deferApproval) {
     const revenueAcct = await getAccountByCode(client, '4000');
     const revenueAmt = subtotal - (discount || 0) + (tax || 0);
     const cashAcct = await resolveCashOrBankAccount(client, cashPaymentMethod, null);

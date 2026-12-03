@@ -198,7 +198,7 @@ router.post('/sales', requireRole(...RECORD_SALE_ROLES, ...CREW_ROLES), asyncHan
 
     const order = await createSalesOrderFromItems(client, {
       customerId: customer_id, deliveryDate: null, items, discount: crewTruck ? 0 : discount, tax, deliveryFee: 0, notes: crewDiscount > 0 ? `${notes ? notes + ' · ' : ''}Truck discount $${crewDiscount.toFixed(2)}` : notes,
-      saleType: payment_type, cashPaymentMethod: cash_payment_method || 'cash',
+      saleType: payment_type, cashPaymentMethod: cash_payment_method || 'cash', deferApproval: !!crewTruck,
       costCenterIdInput: null, projectId: null,
       actorId: req.user.id, actorRole: req.user.role
     });
