@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useApi } from '../../components/useApi';
+import { useCollectionNews } from '../../components/useCollectionNews';
 import client from '../../api/client';
 
 const money = (v) => `$${Number(v || 0).toFixed(2)}`;
@@ -35,6 +36,7 @@ export default function TruckSalesPage() {
           <p className="muted" style={{ marginTop: 0 }}>
             Truck <strong>{truck.plate_number}</strong>{truck.driver_name ? ` · driver ${truck.driver_name}` : ''}{truck.salesman_name ? ` · salesman ${truck.salesman_name}` : ''}
           </p>
+          <NewsBanner tick={tick} />
           <div className="tabs" role="tablist">
             {TABS.map(([key, label]) => <button key={key} role="tab" aria-selected={tab === key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>{label}</button>)}
           </div>
@@ -43,6 +45,29 @@ export default function TruckSalesPage() {
           {tab === 'today' && <TodayTab tick={tick} />}
         </>
       )}
+    </div>
+  );
+}
+
+// What the Sales Manager and the Cashier decided about the crew's money, until the crew member says he has seen it.
+function NewsBanner() {
+  const { rejected, approved, markSeen } = useCollectionNews();
+  if (!rejected.length && !approved.length) return null;
+  return (
+    <div style={{ marginBottom: 12 }}>
+      {rejected.length > 0 && (
+        <div className="error-box" role="alert">
+          <strong>{rejected.length} rejected: the customer owes it again</strong>
+          {rejected.map((c) => <div key={c.id}>{c.customer_name} · {c.receipt_number} · {money(c.amount)} — {c.reject_reason || 'no reason given'}</div>)}
+        </div>
+      )}
+      {approved.length > 0 && (
+        <div className="success-box" role="status" style={{ marginTop: rejected.length ? 8 : 0 }}>
+          <strong>{approved.length} approved</strong>
+          {approved.map((c) => <div key={c.id}>{c.customer_name} · {c.receipt_number} · {money(c.amount)}</div>)}
+        </div>
+      )}
+      <button type="button" className="btn secondary" style={{ marginTop: 8 }} onClick={markSeen}>I have seen it</button>
     </div>
   );
 }
