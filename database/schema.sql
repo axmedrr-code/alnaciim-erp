@@ -1777,7 +1777,7 @@ CREATE INDEX IF NOT EXISTS idx_trucks_salesman ON trucks (assigned_salesman_id);
 ALTER TABLE sales_orders ADD COLUMN IF NOT EXISTS truck_id INT REFERENCES trucks(id);
 CREATE INDEX IF NOT EXISTS idx_sales_orders_truck ON sales_orders (truck_id) WHERE truck_id IS NOT NULL;
 
--- 044_production_material_wastage
+-- 055_production_material_wastage (first added as 044)
 -- Each raw material can be lost in a different amount during a batch (e.g. 20 preforms at the blow machine, 30 labels at labeling,
 -- 50 caps at filling). The completion now records, per material: what the BOM required for the output, what was additionally
 -- wasted, at which stage and why. quantity_used stays the total taken from stock (= standard_qty + wasted_qty when a BOM is used).
