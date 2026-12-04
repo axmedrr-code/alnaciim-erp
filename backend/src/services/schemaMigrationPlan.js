@@ -50,8 +50,19 @@ function assertInitializedSchema(relations) {
 
 function stripStandaloneTransactionCommands(sql, { all = false } = {}) {
   const lines = sql.split(/\r?\n/);
+  // Lines inside a dollar-quoted body ($$ ... $$, $fn$ ... $fn$) belong to a function or DO block: a plpgsql
+  // BEGIN there is code, not a transaction command, so those lines are never candidates for removal.
+  const insideBody = [];
+  let tag = null;
+  for (const line of lines) {
+    insideBody.push(tag !== null);
+    for (const m of line.matchAll(/\$[A-Za-z_][A-Za-z0-9_]*\$|\$\$/g)) {
+      if (tag === null) tag = m[0];
+      else if (m[0] === tag) tag = null;
+    }
+  }
   const executable = lines.map((line, index) => ({ line: line.trim(), index }))
-    .filter(({ line }) => line && !line.startsWith('--'));
+    .filter(({ line, index }) => line && !line.startsWith('--') && !insideBody[index]);
   const remove = new Set();
   if (all) {
     for (const { line, index } of executable) if (/^(BEGIN|COMMIT|ROLLBACK);?$/i.test(line)) remove.add(index);

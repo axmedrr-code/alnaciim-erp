@@ -1,4 +1,5 @@
--- 044_production_material_wastage
+-- 055_production_material_wastage (first added as 044; renumbered because 044_truck_crew_sales also took 044.
+-- Safe to run where the 044 file was already applied: every statement is IF NOT EXISTS / guarded.)
 -- Each raw material can be lost in a different amount during a batch (e.g. 20 preforms at the blow machine, 30 labels at labeling,
 -- 50 caps at filling). The completion now records, per material: what the BOM required for the output, what was additionally
 -- wasted, at which stage and why. quantity_used stays the total taken from stock (= standard_qty + wasted_qty when a BOM is used).
