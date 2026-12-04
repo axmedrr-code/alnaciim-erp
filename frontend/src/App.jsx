@@ -6,6 +6,7 @@ import ProtectedRoute from './components/ProtectedRoute';
 import Layout from './components/Layout';
 import RoleRoute from './components/RoleRoute';
 import NotFound from './components/NotFound';
+import InstallAppPrompt from './components/InstallAppPrompt';
 const Login = lazy(() => import('./pages/Login'));
 const Dashboard = lazy(() => import('./pages/Dashboard'));
 const InventoryPage = lazy(() => import('./pages/inventory/InventoryPage'));
@@ -34,6 +35,7 @@ export default function App() {
   return (
     <ThemeProvider>
       <AuthProvider>
+        <InstallAppPrompt />
         <Suspense fallback={<div className="page-loading" style={{ padding: 28, textAlign: 'center' }}>Loading module…</div>}>
           <Routes>
             <Route path="/login" element={<Login />} />
