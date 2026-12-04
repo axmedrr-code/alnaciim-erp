@@ -288,7 +288,7 @@ router.get('/batches/:id/materials', requireRole(...PERM.PRODUCTION_VIEW), async
 }));
 
 // Raw-material loss per material over a period: what the BOM needed for the output, what was lost on top, and the loss %.
-// Only completions that recorded a standard quantity (044+) are counted, so older batches don't show as 0% loss.
+// Only completions that recorded a standard quantity (migration 055+) are counted, so older batches don't show as 0% loss.
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 router.get('/material-wastage', requireRole(...PERM.PRODUCTION_VIEW), asyncHandler(async (req, res) => {
   const from = DATE_RE.test(req.query.from || '') ? req.query.from : null;
