@@ -1009,7 +1009,46 @@ const issueCreate = z.object({ body: z.object({
 }) });
 const issueConfirm = z.object({ body: z.object({ decision: z.enum(['confirm', 'dispute']), comments: z.string().trim().max(2000).optional().nullable() }) });
 
+// ---- blow moulding (station before the filling line) ----
+const BLOW_DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD');
+const STATIONS = ['blow', 'filling', 'labeling', 'packaging', 'other'];
+const productionWorkerCreate = z.object({
+  body: z.object({
+    code: z.string().trim().min(1).max(30),
+    full_name: z.string().trim().min(2).max(120),
+    station: z.enum(STATIONS).optional(),
+    phone: z.string().trim().max(30).optional().nullable()
+  })
+});
+const productionWorkerUpdate = z.object({
+  body: z.object({
+    full_name: z.string().trim().min(2).max(120).optional(),
+    station: z.enum(STATIONS).optional(),
+    phone: z.string().trim().max(30).optional().nullable(),
+    is_active: z.boolean().optional()
+  })
+});
+const blowRuleUpdate = z.object({ body: z.object({ free_allowance: qtyNonNeg.refine((v) => v <= 100000, 'Too large') }) });
+const blowLogCreate = z.object({
+  body: z.object({
+    log_date: BLOW_DATE,
+    shift: z.string().trim().max(20).optional().nullable(),
+    worker_id: id,
+    machine_id: idOptional,
+    preform_product_id: id,
+    bottle_product_id: id,
+    raw_warehouse_id: id,
+    bottle_warehouse_id: id,
+    good_qty: qtyNonNeg,
+    damaged_qty: qtyNonNeg.optional(),
+    damage_reason: z.string().trim().max(500).optional().nullable()
+  })
+});
+const blowLogDecision = z.object({ body: z.object({ decision: z.enum(['approve', 'waive']), note: z.string().trim().min(3).max(500) }) });
+const blowLogVoid = z.object({ body: z.object({ reason: z.string().trim().min(3).max(500) }) });
+
 module.exports = {
+  productionWorkerCreate, productionWorkerUpdate, blowRuleUpdate, blowLogCreate, blowLogDecision, blowLogVoid,
   login,
   productCreate, productUpdate, categoryCreate,
   warehouseCreate, warehouseUpdate,

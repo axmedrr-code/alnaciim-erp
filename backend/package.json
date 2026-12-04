@@ -28,6 +28,7 @@
     "test:e2e:finance": "node tests/e2e/finance.e2e.test.js",
     "test:e2e:billing": "node tests/e2e/billing.e2e.test.js",
     "test:e2e:inventory": "node tests/e2e/inventory.e2e.test.js",
+    "test:e2e:blow-moulding": "node tests/e2e/blow-moulding.e2e.test.js",
     "test:e2e:production": "node tests/e2e/production.e2e.test.js",
     "test:e2e:logistics": "node tests/e2e/logistics.e2e.test.js",
     "test:e2e:procurement:phase1": "node tests/procurement/phase1.requisitions.test.js",
