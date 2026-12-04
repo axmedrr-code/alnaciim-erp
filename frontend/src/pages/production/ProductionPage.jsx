@@ -1,6 +1,6 @@
 import {
   LayoutDashboard, ClipboardList, Droplets, Package, Snowflake, BookOpen,
-  Boxes, PackageCheck, Factory, AlertOctagon, ShieldCheck, BarChart3, CalendarDays
+  Boxes, PackageCheck, Factory, AlertOctagon, ShieldCheck, BarChart3, CalendarDays, Wind, Users, Receipt
 } from 'lucide-react';
 import GroupedTabs from '../../components/GroupedTabs';
 import { useAuth } from '../../context/AuthContext';
@@ -19,6 +19,7 @@ import DowntimeTab from './DowntimeTab';
 import QualityControlTab from './QualityControlTab';
 import ProductionReportsTab from './ProductionReportsTab';
 import MaterialWastageTab from './MaterialWastageTab';
+import { BlowDailyLogTab, BlowDeductionsTab, BlowWorkersTab } from './BlowMouldingTab';
 
 // A Manufacturing Execution System reads as separate stations, not one CRUD table.
 // RO Water, Bottled Water, and Ice each get their own scoped dashboard (own KPIs, own
@@ -36,6 +37,15 @@ const GROUPS = [
       { key: 'ro-water', label: 'RO Water', icon: Droplets, Component: RoWaterProductionTab },
       { key: 'bottled', label: 'Bottled Water', icon: Package, Component: BottledWaterProductionTab },
       { key: 'ice', label: 'Ice', icon: Snowflake, Component: IceProductionTab }
+    ]
+  },
+  {
+    // Blow moulding is the station before the filling line: preforms become empty bottles, per worker per day.
+    key: 'blow', label: 'Blow Moulding', icon: Wind,
+    items: [
+      { key: 'blow-log', label: 'Daily Log', icon: Wind, Component: BlowDailyLogTab },
+      { key: 'blow-deductions', label: 'Salary Deductions', icon: Receipt, Component: BlowDeductionsTab },
+      { key: 'blow-workers', label: 'Workers', icon: Users, Component: BlowWorkersTab }
     ]
   },
   {
