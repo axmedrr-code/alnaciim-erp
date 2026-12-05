@@ -3,7 +3,7 @@ const { pool, withTransaction } = require('../config/db');
 const { asyncHandler, ApiError } = require('../utils/asyncHandler');
 const { requireRole } = require('../middleware/auth');
 const { PERM } = require('../middleware/permissions');
-const { postStockMovement } = require('../utils/stockLedger');
+const { postStockMovement, updateAverageCost } = require('../utils/stockLedger');
 const { validate } = require('../middleware/validate');
 const schemas = require('../validation/schemas');
 const { postJournalEntry, getAccountByCode, reverseJournalEntry, resolveCostCenterId } = require('../services/accountingService');
@@ -191,6 +191,7 @@ router.post('/purchase-orders/:id/receive', requireRole('Admin', 'Procurement Of
           productId: purchaseItem.product_id, warehouseId: warehouse_id, movementType: 'IN', quantity: qty,
           referenceType: 'purchase', referenceId: po.id, performedBy: req.user.id, notes: `${receipt.grn_number} against ${po.po_number}`
         });
+        await updateAverageCost(client, purchaseItem.product_id, qty, purchaseItem.unit_cost); // the item now costs what it was bought for (moving average)
         const acctCode = INVENTORY_ACCOUNT_CODE[purchaseItem.product_type];
         const value = qty * Number(purchaseItem.unit_cost);
         inventoryValueByAccountCode[acctCode] = (inventoryValueByAccountCode[acctCode] || 0) + value;

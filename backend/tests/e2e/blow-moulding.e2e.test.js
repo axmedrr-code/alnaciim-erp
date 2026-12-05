@@ -54,6 +54,7 @@ const { start } = require('./harness');
   rep('Log recorded: 11,000 good + 400 damaged', r.s === 201 && L1.status === 'recorded', `[${r.s}] ${r.e}`);
   rep('Allowance 20, chargeable 380 pcs, at $0.05 = $19.00', Number(L1.allowance_qty) === 20 && Number(L1.chargeable_qty) === 380 && Number(L1.charge_amount) === 19, JSON.stringify([L1.allowance_qty, L1.chargeable_qty, L1.charge_amount]));
   rep('Stock: 11,400 preforms out, 11,000 empty bottles in', (await stock(PRE, RMW)) === 30000 - 11400 && (await stock(BOT, EBW)) === 11000);
+  rep('The empty bottle now costs what the preform costs ($0.05)', Number((await q('select unit_cost from products where id = $1', [BOT]))[0].unit_cost) === 0.05);
   r = await log('pm1', { good_qty: 10 }); rep('A second log for the same worker and day -> 409', r.s === 409);
 
   // within the allowance
