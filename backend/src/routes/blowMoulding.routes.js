@@ -114,8 +114,8 @@ router.get('/logs', requireRole(...PERM.PRODUCTION_VIEW), asyncHandler(async (re
   res.json({ data: rows, error: null });
 }));
 
-router.post('/logs', requireRole(...MANAGE), validate(schemas.blowLogCreate), asyncHandler(async (req, res) => {
-  const b = req.body;
+// The checks that need no database, shared by the single log and the bulk log.
+function checkLogInput(b) {
   const damaged = Number(b.damaged_qty || 0);
   const good = Number(b.good_qty);
   if (good + damaged <= 0) throw new ApiError(400, 'Enter the bottles produced or damaged');
@@ -123,48 +123,76 @@ router.post('/logs', requireRole(...MANAGE), validate(schemas.blowLogCreate), as
   if (b.preform_product_id === b.bottle_product_id) throw new ApiError(400, 'The empty bottle must be a different item from the preform');
   const today = new Date().toISOString().slice(0, 10);
   if (b.log_date > today) throw new ApiError(400, 'The log date cannot be in the future');
+  return { good, damaged };
+}
 
-  const row = await withTransaction(async (client) => {
-    const worker = (await client.query('SELECT * FROM production_workers WHERE id = $1 AND is_active', [b.worker_id])).rows[0];
-    if (!worker) throw new ApiError(400, 'Choose an active worker');
-    const preform = (await client.query(`SELECT * FROM products WHERE id = $1 AND is_active AND product_type = 'raw_material'`, [b.preform_product_id])).rows[0];
-    const bottle = (await client.query(`SELECT * FROM products WHERE id = $1 AND is_active AND product_type = 'raw_material'`, [b.bottle_product_id])).rows[0];
-    if (!preform || !bottle) throw new ApiError(400, 'The preform and the empty bottle must be active raw-material items');
-    const whs = (await client.query(`SELECT id FROM warehouses WHERE id = ANY($1) AND is_active AND type = 'raw_material'`,
-      [[b.raw_warehouse_id, b.bottle_warehouse_id]])).rows.map((w) => w.id);
-    if (!whs.includes(b.raw_warehouse_id) || !whs.includes(b.bottle_warehouse_id))
-      throw new ApiError(400, 'Preforms and empty bottles must use active raw-material warehouses');
-    if (b.machine_id && !(await client.query('SELECT 1 FROM machines WHERE id = $1', [b.machine_id])).rows[0])
-      throw new ApiError(400, 'Machine not found');
-    const taken = (await client.query(`SELECT 1 FROM blow_shift_logs WHERE worker_id = $1 AND log_date = $2 AND status <> 'voided'`,
-      [worker.id, b.log_date])).rows[0];
-    if (taken) throw new ApiError(409, `${worker.full_name} already has a log for ${b.log_date}. Void it first to record it again.`);
+// One worker's day: the log, the preforms out, the good empty bottles in, and the cost of the bottle. Runs inside the caller's transaction.
+async function recordLog(client, user, b) {
+  const { good, damaged } = checkLogInput(b);
+  const worker = (await client.query('SELECT * FROM production_workers WHERE id = $1 AND is_active', [b.worker_id])).rows[0];
+  if (!worker) throw new ApiError(400, 'Choose an active worker');
+  const preform = (await client.query(`SELECT * FROM products WHERE id = $1 AND is_active AND product_type = 'raw_material'`, [b.preform_product_id])).rows[0];
+  const bottle = (await client.query(`SELECT * FROM products WHERE id = $1 AND is_active AND product_type = 'raw_material'`, [b.bottle_product_id])).rows[0];
+  if (!preform || !bottle) throw new ApiError(400, 'The preform and the empty bottle must be active raw-material items');
+  const whs = (await client.query(`SELECT id FROM warehouses WHERE id = ANY($1) AND is_active AND type = 'raw_material'`,
+    [[b.raw_warehouse_id, b.bottle_warehouse_id]])).rows.map((w) => w.id);
+  if (!whs.includes(b.raw_warehouse_id) || !whs.includes(b.bottle_warehouse_id))
+    throw new ApiError(400, 'Preforms and empty bottles must use active raw-material warehouses');
+  if (b.machine_id && !(await client.query('SELECT 1 FROM machines WHERE id = $1', [b.machine_id])).rows[0])
+    throw new ApiError(400, 'Machine not found');
+  const taken = (await client.query(`SELECT 1 FROM blow_shift_logs WHERE worker_id = $1 AND log_date = $2 AND status <> 'voided'`,
+    [worker.id, b.log_date])).rows[0];
+  if (taken) throw new ApiError(409, `${worker.full_name} already has a log for ${b.log_date}. Void it first to record it again.`);
 
-    const rule = (await client.query(`SELECT free_allowance FROM production_loss_rules WHERE station = 'blow'`)).rows[0];
-    const charge = blowCharge({ damaged, allowance: rule ? rule.free_allowance : 20, unitCost: preform.unit_cost });
-    const created = (await client.query(
-      `INSERT INTO blow_shift_logs (log_date, shift, worker_id, machine_id, preform_product_id, bottle_product_id, raw_warehouse_id,
-         bottle_warehouse_id, good_qty, damaged_qty, damage_reason, allowance_qty, chargeable_qty, unit_cost, charge_amount, recorded_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING *`,
-      [b.log_date, b.shift || null, worker.id, b.machine_id || null, preform.id, bottle.id, b.raw_warehouse_id, b.bottle_warehouse_id,
-        good, damaged, damaged > 0 ? b.damage_reason.trim() : null, charge.allowance, charge.chargeable, Number(preform.unit_cost) || 0,
-        charge.amount, req.user.id])).rows[0];
+  const rule = (await client.query(`SELECT free_allowance FROM production_loss_rules WHERE station = 'blow'`)).rows[0];
+  const charge = blowCharge({ damaged, allowance: rule ? rule.free_allowance : 20, unitCost: preform.unit_cost });
+  const created = (await client.query(
+    `INSERT INTO blow_shift_logs (log_date, shift, worker_id, machine_id, preform_product_id, bottle_product_id, raw_warehouse_id,
+       bottle_warehouse_id, good_qty, damaged_qty, damage_reason, allowance_qty, chargeable_qty, unit_cost, charge_amount, recorded_by)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING *`,
+    [b.log_date, b.shift || null, worker.id, b.machine_id || null, preform.id, bottle.id, b.raw_warehouse_id, b.bottle_warehouse_id,
+      good, damaged, damaged > 0 ? b.damage_reason.trim() : null, charge.allowance, charge.chargeable, Number(preform.unit_cost) || 0,
+      charge.amount, user.id])).rows[0];
 
-    await postStockMovement(client, {
-      productId: preform.id, warehouseId: b.raw_warehouse_id, movementType: 'OUT', quantity: good + damaged,
-      referenceType: 'blow_log', referenceId: created.id, performedBy: req.user.id,
-      notes: `Blow ${b.log_date} ${worker.full_name}: ${good} good + ${damaged} damaged`
-    });
-    if (good > 0) await postStockMovement(client, {
-      productId: bottle.id, warehouseId: b.bottle_warehouse_id, movementType: 'IN', quantity: good,
-      referenceType: 'blow_log', referenceId: created.id, performedBy: req.user.id, notes: `Blown ${b.log_date} by ${worker.full_name}`
-    });
-    // the empty bottle costs what the preform it was blown from costs (moving average with the bottles already in stock)
-    if (good > 0) await updateAverageCost(client, bottle.id, good, preform.unit_cost);
-    await logAudit(client, { userId: req.user.id, action: 'CREATE', entityType: 'blow_shift_log', entityId: created.id, newValue: created });
-    return created;
+  await postStockMovement(client, {
+    productId: preform.id, warehouseId: b.raw_warehouse_id, movementType: 'OUT', quantity: good + damaged,
+    referenceType: 'blow_log', referenceId: created.id, performedBy: user.id,
+    notes: `Blow ${b.log_date} ${worker.full_name}: ${good} good + ${damaged} damaged`
   });
+  if (good > 0) await postStockMovement(client, {
+    productId: bottle.id, warehouseId: b.bottle_warehouse_id, movementType: 'IN', quantity: good,
+    referenceType: 'blow_log', referenceId: created.id, performedBy: user.id, notes: `Blown ${b.log_date} by ${worker.full_name}`
+  });
+  // the empty bottle costs what the preform it was blown from costs (moving average with the bottles already in stock)
+  if (good > 0) await updateAverageCost(client, bottle.id, good, preform.unit_cost);
+  await logAudit(client, { userId: user.id, action: 'CREATE', entityType: 'blow_shift_log', entityId: created.id, newValue: created });
+  return created;
+}
+
+router.post('/logs', requireRole(...MANAGE), validate(schemas.blowLogCreate), asyncHandler(async (req, res) => {
+  checkLogInput(req.body);
+  const row = await withTransaction((client) => recordLog(client, req.user, req.body));
   res.status(201).json({ data: row, error: null });
+}));
+
+// A whole day of the blow moulding station at once: the common details (date, preform, empty bottle, stores) once, then one row per worker.
+// All or nothing: if one worker's row is refused, nothing is saved and the error names the worker.
+router.post('/logs/bulk', requireRole(...MANAGE), validate(schemas.blowLogBulk), asyncHandler(async (req, res) => {
+  const { rows, ...common } = req.body;
+  if (new Set(rows.map((r) => r.worker_id)).size !== rows.length) throw new ApiError(400, 'A worker can appear only once');
+  const created = await withTransaction(async (client) => {
+    const out = [];
+    for (const r of rows) {
+      try { out.push(await recordLog(client, req.user, { ...common, ...r })); }
+      catch (err) {
+        const w = (await client.query('SELECT full_name FROM production_workers WHERE id = $1', [r.worker_id])).rows[0];
+        if (err instanceof ApiError && w && !String(err.message).includes(w.full_name)) err.message = `${w.full_name}: ${err.message}`;
+        throw err;
+      }
+    }
+    return out;
+  });
+  res.status(201).json({ data: created, error: null });
 }));
 
 router.post('/logs/:id/decision', requireRole(...MANAGE), validate(schemas.blowLogDecision), asyncHandler(async (req, res) => {
