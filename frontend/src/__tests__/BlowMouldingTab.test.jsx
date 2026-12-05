@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { AuthProvider } from '../context/AuthContext';
-import { BlowDailyLogTab, BlowDeductionsTab, previewCharge } from '../pages/production/BlowMouldingTab';
+import { BlowDailyLogTab, BlowDeductionsTab, BlowBottlesTab, previewCharge } from '../pages/production/BlowMouldingTab';
 import client from '../api/client';
 
 vi.mock('../api/client', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), interceptors: { request: { use() {} }, response: { use() {} } } } }));
@@ -17,6 +17,7 @@ beforeEach(() => {
   client.get.mockImplementation((url) => {
     if (url === '/production/blow/rules') return Promise.resolve({ data: { data: { station: 'blow', free_allowance: '20' } } });
     if (url === '/production/blow/workers') return Promise.resolve({ data: { data: WORKERS } });
+    if (url === '/production/blow/bottles') return Promise.resolve({ data: { data: [{ id: 12, sku: 'EB-500', name: 'Empty bottle 500ml', unit: 'pcs', stock_qty: '2400', stores: [{ warehouse: 'Empty Bottle Store', quantity: '2400' }], unit_cost: '0.0600', good_qty: '2400', damaged_qty: '60', preforms: ['PET Preform 12g'], used_in: ['Bottled Water 500ml'], last_log_date: '2026-12-05' }, { id: 13, sku: 'EB-1500', name: 'Empty bottle 1.5L', unit: 'pcs', stock_qty: '0', stores: [], unit_cost: '0', good_qty: '0', damaged_qty: '0', preforms: [], used_in: [], last_log_date: '2026-12-01' }] } });
     if (url.startsWith('/production/blow/logs')) return Promise.resolve({ data: { data: LOGS } });
     if (url.startsWith('/products')) return Promise.resolve({ data: { data: PRODUCTS } });
     if (url === '/warehouses') return Promise.resolve({ data: { data: WHS } });
@@ -158,5 +159,19 @@ describe('Blow moulding: a whole day for several workers at once', () => {
     await openMany();
     fireEvent.change(screen.getByLabelText('Damaged bottles of Cali Blower'), { target: { value: '400' } });
     expect(screen.getByRole('table', { name: 'Workers of the day' })).toHaveTextContent('$19.00');
+  });
+});
+
+describe('Empty bottles list', () => {
+  it('lists each size with its stock, store, cost, source preform and the recipes that use it', async () => {
+    as('Production Manager');
+    render(<AuthProvider><BlowBottlesTab /></AuthProvider>);
+    expect(await screen.findByText('Empty bottle 500ml')).toBeInTheDocument();
+    expect(screen.getByText('Empty bottle 1.5L')).toBeInTheDocument();
+    expect(screen.getByText(/Empty Bottle Store: 2,?400/)).toBeInTheDocument();
+    expect(screen.getByText('PET Preform 12g')).toBeInTheDocument();
+    expect(screen.getByText('Bottled Water 500ml')).toBeInTheDocument();
+    expect(screen.getByText('$0.0600')).toBeInTheDocument();
+    expect(screen.getByText('not used yet')).toBeInTheDocument();
   });
 });

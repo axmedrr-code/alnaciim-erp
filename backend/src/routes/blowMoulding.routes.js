@@ -256,5 +256,30 @@ router.get('/deductions', requireRole(...PERM.PRODUCTION_VIEW), asyncHandler(asy
   res.json({ data: { month, workers: rows }, error: null });
 }));
 
+// ---- empty bottles: every size the station has made, in one place ----
+// An item is an "empty bottle" once it has been the output of a (non-voided) blow log, so a new size appears
+// the first time it is blown. Stock is the raw-material stores; cost is hidden from roles that cannot see costs.
+router.get('/bottles', requireRole(...PERM.PRODUCTION_VIEW), asyncHandler(async (req, res) => {
+  const showCost = PERM.PRODUCT_COST_VIEW.includes(req.user.role);
+  const { rows } = await pool.query(
+    `WITH made AS (
+       SELECT l.bottle_product_id AS product_id, SUM(l.good_qty) AS good_qty, SUM(l.damaged_qty) AS damaged_qty,
+              MAX(l.log_date) AS last_log_date, COUNT(*)::int AS logs,
+              ARRAY_AGG(DISTINCT pp.name ORDER BY pp.name) AS preforms
+       FROM blow_shift_logs l JOIN products pp ON pp.id = l.preform_product_id
+       WHERE l.status <> 'voided' GROUP BY l.bottle_product_id)
+     SELECT p.id, p.sku, p.name, p.unit, p.is_active, p.unit_cost,
+            m.good_qty, m.damaged_qty, m.last_log_date, m.logs, m.preforms,
+            COALESCE((SELECT SUM(sl.quantity) FROM stock_levels sl WHERE sl.product_id = p.id), 0) AS stock_qty,
+            COALESCE((SELECT JSON_AGG(JSON_BUILD_OBJECT('warehouse', w.name, 'quantity', sl.quantity) ORDER BY w.name)
+                      FROM stock_levels sl JOIN warehouses w ON w.id = sl.warehouse_id
+                      WHERE sl.product_id = p.id AND sl.quantity <> 0), '[]'::json) AS stores,
+            COALESCE((SELECT ARRAY_AGG(b.name ORDER BY b.name) FROM bom_items bi JOIN bill_of_materials b ON b.id = bi.bom_id
+                      WHERE bi.raw_material_product_id = p.id AND b.is_active), '{}') AS used_in
+     FROM made m JOIN products p ON p.id = m.product_id
+     ORDER BY p.name`);
+  res.json({ data: rows.map((r) => (showCost ? r : { ...r, unit_cost: undefined })), error: null });
+}));
+
 module.exports = router;
 module.exports.blowCharge = blowCharge;

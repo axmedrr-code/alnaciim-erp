@@ -19,7 +19,7 @@ import DowntimeTab from './DowntimeTab';
 import QualityControlTab from './QualityControlTab';
 import ProductionReportsTab from './ProductionReportsTab';
 import MaterialWastageTab from './MaterialWastageTab';
-import { BlowDailyLogTab, BlowDeductionsTab, BlowWorkersTab } from './BlowMouldingTab';
+import { BlowDailyLogTab, BlowDeductionsTab, BlowWorkersTab, BlowBottlesTab } from './BlowMouldingTab';
 
 // A Manufacturing Execution System reads as separate stations, not one CRUD table.
 // RO Water, Bottled Water, and Ice each get their own scoped dashboard (own KPIs, own
@@ -44,6 +44,7 @@ const GROUPS = [
     key: 'blow', label: 'Blow Moulding', icon: Wind,
     items: [
       { key: 'blow-log', label: 'Daily Log', icon: Wind, Component: BlowDailyLogTab },
+      { key: 'blow-bottles', label: 'Empty Bottles', icon: Package, Component: BlowBottlesTab },
       { key: 'blow-deductions', label: 'Salary Deductions', icon: Receipt, Component: BlowDeductionsTab },
       { key: 'blow-workers', label: 'Workers', icon: Users, Component: BlowWorkersTab }
     ]
