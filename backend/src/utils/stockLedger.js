@@ -72,4 +72,24 @@ async function postStockMovement(client, {
   return rows[0];
 }
 
-module.exports = { postStockMovement };
+/**
+ * Moving-average cost: call AFTER the IN movement of `qty` units that cost `unitCost` each was posted.
+ * The new cost of the item = (what was in stock before x its old cost + qty x unitCost) / (stock before + qty), so the cost of
+ * the item follows what it really cost to buy or to make (the cost of a received preform, of a blown bottle).
+ * When nothing was in stock before, the cost is simply the cost of what came in.
+ */
+async function updateAverageCost(client, productId, qty, unitCost) {
+  const q = Number(qty), c = Number(unitCost);
+  if (!(q > 0) || !(c >= 0)) return null;
+  const { rows } = await client.query(
+    `SELECT p.unit_cost::float AS cost, COALESCE((SELECT SUM(quantity) FROM stock_levels WHERE product_id = p.id), 0)::float AS total
+     FROM products p WHERE p.id = $1 FOR UPDATE`, [productId]);
+  if (!rows[0]) return null;
+  const before = Math.max(rows[0].total - q, 0);
+  const next = before > 0 ? (before * (rows[0].cost || 0) + q * c) / (before + q) : c;
+  const rounded = Math.round(next * 10000) / 10000;
+  await client.query('UPDATE products SET unit_cost = $1 WHERE id = $2', [rounded, productId]);
+  return rounded;
+}
+
+module.exports = { postStockMovement, updateAverageCost };

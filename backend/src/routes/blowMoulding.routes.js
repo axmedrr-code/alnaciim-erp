@@ -8,7 +8,7 @@ const { pool, withTransaction } = require('../config/db');
 const { asyncHandler, ApiError } = require('../utils/asyncHandler');
 const { requireRole } = require('../middleware/auth');
 const { PERM } = require('../middleware/permissions');
-const { postStockMovement } = require('../utils/stockLedger');
+const { postStockMovement, updateAverageCost } = require('../utils/stockLedger');
 const { validate } = require('../middleware/validate');
 const schemas = require('../validation/schemas');
 const { logAudit } = require('../services/auditService');
@@ -159,6 +159,8 @@ router.post('/logs', requireRole(...MANAGE), validate(schemas.blowLogCreate), as
       productId: bottle.id, warehouseId: b.bottle_warehouse_id, movementType: 'IN', quantity: good,
       referenceType: 'blow_log', referenceId: created.id, performedBy: req.user.id, notes: `Blown ${b.log_date} by ${worker.full_name}`
     });
+    // the empty bottle costs what the preform it was blown from costs (moving average with the bottles already in stock)
+    if (good > 0) await updateAverageCost(client, bottle.id, good, preform.unit_cost);
     await logAudit(client, { userId: req.user.id, action: 'CREATE', entityType: 'blow_shift_log', entityId: created.id, newValue: created });
     return created;
   });
