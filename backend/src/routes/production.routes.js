@@ -609,6 +609,30 @@ router.post('/bom', requireRole('Admin', 'Production Manager'), validate(schemas
   res.status(201).json({ data: result, error: null });
 }));
 
+// Replaces the lines of a recipe (for example: bottled water is now made from the EMPTY bottle the blow moulding station
+// produces, not from the preform). The product of the recipe never changes; past batches keep what they consumed.
+router.put('/bom/:id', requireRole('Admin', 'Production Manager'), validate(schemas.bomUpdate), asyncHandler(async (req, res) => {
+  const { name, items } = req.body;
+  if (new Set(items.map((i) => Number(i.raw_material_product_id))).size !== items.length) throw new ApiError(400, 'A material can appear only once in a recipe');
+  const result = await withTransaction(async (client) => {
+    const bom = (await client.query('SELECT * FROM bill_of_materials WHERE id = $1 FOR UPDATE', [req.params.id])).rows[0];
+    if (!bom) throw new ApiError(404, 'Bill of materials not found');
+    for (const item of items) {
+      const rm = (await client.query("SELECT id FROM products WHERE id = $1 AND product_type = 'raw_material' AND is_active", [item.raw_material_product_id])).rows[0];
+      if (!rm) throw new ApiError(400, 'Every material in a recipe must be an active raw material');
+    }
+    const before = (await client.query('SELECT raw_material_product_id, quantity_per_unit FROM bom_items WHERE bom_id = $1 ORDER BY id', [bom.id])).rows;
+    await client.query('DELETE FROM bom_items WHERE bom_id = $1', [bom.id]);
+    for (const item of items) {
+      await client.query('INSERT INTO bom_items (bom_id, raw_material_product_id, quantity_per_unit) VALUES ($1,$2,$3)', [bom.id, item.raw_material_product_id, item.quantity_per_unit]);
+    }
+    if (name && name !== bom.name) await client.query('UPDATE bill_of_materials SET name = $1 WHERE id = $2', [name, bom.id]);
+    await logAudit(client, { userId: req.user.id, action: 'UPDATE', entityType: 'bill_of_materials', entityId: bom.id, oldValue: { name: bom.name, items: before }, newValue: { name: name || bom.name, items } });
+    return { ...bom, name: name || bom.name };
+  });
+  res.json({ data: result, error: null });
+}));
+
 // ---------------------------------------------------------------------
 // Capacity Calendar — a day-by-day utilization view per production line,
 // built entirely from production_batches/machines/downtime_logs/machine_costs

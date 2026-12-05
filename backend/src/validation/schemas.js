@@ -212,6 +212,16 @@ const productionOutputDecision = z.object({
 });
 
 // ---- bill of materials ----
+// Editing a recipe: the same lines as a new one, replacing the old lines (the product itself never changes)
+const bomUpdate = z.object({
+  body: z.object({
+    name: z.string().min(1).optional(),
+    items: z.array(z.object({
+      raw_material_product_id: id,
+      quantity_per_unit: z.coerce.number().positive()
+    })).min(1, 'At least one BOM line item is required')
+  })
+});
 const bomCreate = z.object({
   body: z.object({
     product_id: id,
@@ -1061,7 +1071,7 @@ module.exports = {
   routeRunCreate, routeRunUpdate, routeLoadCreate, routeReturnCreate,
   exceptionCreate, exceptionResolve, exceptionInvestigate, cashReconcile, waterReconcile,
   tankCreate, tankUpdate, tankMaintenanceCreate, truckLoadCreate, truckLoadReconcile,
-  bomCreate,
+  bomCreate, bomUpdate,
   qaadeCreate, qaadeUpdate,
   supplierCreate, purchaseOrderCreate, purchaseOrderUpdate, purchaseOrderReceive, supplierPerformanceCreate,
   maintenanceScheduleCreate, maintenanceLogCreate,

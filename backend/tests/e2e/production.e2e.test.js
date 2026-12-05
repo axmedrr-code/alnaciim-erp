@@ -115,6 +115,17 @@ const { start } = require('./harness');
   r = await api('pm1', 'POST', `/production/batches/${A.id}/reverse`, { reason: 'Customer recall' });
   rep('Reversing approved batch A removes 90 finished units and returns 200 raw (FG 0, RM 993)', r.s === 200 && (await stock(FG, FGW)) === 0 && (await stock(RM, RMW)) === 993, `[${r.s}] FG=${await stock(FG, FGW)} RM=${await stock(RM, RMW)}`);
 
+  // ---------- editing a recipe: the bottled water is made from the EMPTY bottle the blow moulding station produces, not the preform
+  const FG4 = await mkProd('PFG4', 'finished_good'), PRE4 = await mkProd('PPRE4', 'raw_material'), EMP = await mkProd('PEMP', 'raw_material');
+  r = await api('pm1', 'POST', '/production/bom', { product_id: FG4, name: 'E2E BOM bottle', items: [{ raw_material_product_id: PRE4, quantity_per_unit: 24 }] }); const BOM4 = r.d || {};
+  r = await api('cash', 'PUT', `/production/bom/${BOM4.id}`, { items: [{ raw_material_product_id: EMP, quantity_per_unit: 24 }] }); rep('Cashier cannot edit a BOM (403)', r.s === 403);
+  r = await api('pm1', 'PUT', `/production/bom/${BOM4.id}`, { items: [] }); rep('A recipe cannot be left without materials (400)', r.s === 400);
+  r = await api('pm1', 'PUT', `/production/bom/${BOM4.id}`, { items: [{ raw_material_product_id: EMP, quantity_per_unit: 24 }, { raw_material_product_id: EMP, quantity_per_unit: 1 }] }); rep('The same material twice is refused (400)', r.s === 400);
+  r = await api('pm1', 'PUT', `/production/bom/${BOM4.id}`, { items: [{ raw_material_product_id: FG4, quantity_per_unit: 1 }] }); rep('A finished good cannot be a material (400)', r.s === 400);
+  r = await api('pm1', 'PUT', '/production/bom/99999999', { items: [{ raw_material_product_id: EMP, quantity_per_unit: 24 }] }); rep('A missing recipe -> 404', r.s === 404);
+  r = await api('pm1', 'PUT', `/production/bom/${BOM4.id}`, { items: [{ raw_material_product_id: EMP, quantity_per_unit: 24 }] }); rep('The Production Manager changes the recipe to the empty bottle', r.s === 200, `[${r.s}] ${r.e}`);
+  r = await api('pm1', 'GET', `/production/bom/${BOM4.id}`); rep('...the recipe now uses only the empty bottle (24 per box), no preform', r.s === 200 && r.d.items.length === 1 && r.d.items[0].raw_material_product_id === EMP && Number(r.d.items[0].quantity_per_unit) === 24 && r.d.product_id === FG4, `[${r.s}] ${JSON.stringify(r.d && r.d.items)}`);
+
   // ---------- per-material wastage (e.g. preforms burst at blowing, labels torn at labeling) on top of the BOM need
   const FG3 = await mkProd('PFG3', 'finished_good'), PRE = await mkProd('PPRE', 'raw_material'), LAB = await mkProd('PLAB', 'raw_material');
   for (const pid of [PRE, LAB]) await api('admin', 'POST', '/inventory/movements', { product_id: pid, warehouse_id: RMW, movement_type: 'IN', quantity: 500, reference_type: 'purchase' });

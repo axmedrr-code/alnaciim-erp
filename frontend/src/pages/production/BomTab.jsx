@@ -5,23 +5,62 @@ import Table from '../../components/Table';
 import client from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 
-function BomDetail({ bomId, onClose }) {
-  const { rows } = useApi(`/production/bom/${bomId}`);
+function BomDetail({ bomId, onClose, canEdit, rawMaterials, onSaved }) {
+  const { rows, reload } = useApi(`/production/bom/${bomId}`);
+  const [editing, setEditing] = useState(false);
+  const [lines, setLines] = useState([]);
+  const [error, setError] = useState(null);
+  const [saving, setSaving] = useState(false);
   if (!rows) return <div className="card"><p className="muted">Loading…</p></div>;
+
+  const startEdit = () => { setLines(rows.items.map((i) => ({ raw_material_product_id: String(i.raw_material_product_id), quantity_per_unit: String(Number(i.quantity_per_unit)) }))); setError(null); setEditing(true); };
+  const setLine = (i, field, value) => setLines((prev) => prev.map((l, idx) => (idx === i ? { ...l, [field]: value } : l)));
+  async function save(e) {
+    e.preventDefault(); setError(null); setSaving(true);
+    try {
+      await client.put(`/production/bom/${bomId}`, { items: lines.map((l) => ({ raw_material_product_id: Number(l.raw_material_product_id), quantity_per_unit: Number(l.quantity_per_unit) })) });
+      setEditing(false); reload(); onSaved && onSaved();
+    } catch (err) { setError(err.response?.data?.error || 'Could not save the recipe'); } finally { setSaving(false); }
+  }
 
   return (
     <div className="card">
       <div className="card__header">
         <h3>{rows.name} — {rows.product_name}</h3>
-        <button className="btn secondary" onClick={onClose}><X size={13} /> Close</button>
+        <div style={{ display: 'flex', gap: 8 }}>
+          {canEdit && !editing && <button className="btn" onClick={startEdit}>Edit materials</button>}
+          <button className="btn secondary" onClick={onClose}><X size={13} /> Close</button>
+        </div>
       </div>
-      <Table
-        columns={[
-          { key: 'raw_material_name', header: 'Raw Material' },
-          { key: 'quantity_per_unit', header: 'Qty per Unit', render: (r) => `${Number(r.quantity_per_unit).toLocaleString()} ${r.unit}` }
-        ]}
-        rows={rows.items}
-      />
+      {editing ? (
+        <form onSubmit={save} aria-label="Edit materials">
+          <p className="muted" style={{ marginTop: 0 }}>Change what one unit of {rows.product_name} uses, for example the empty bottle from the blow moulding station instead of the preform. Batches already completed keep what they used.</p>
+          {error && <div className="error-box" role="alert"><AlertCircle size={15} /> {error}</div>}
+          {lines.map((l, i) => (
+            <div key={i} style={{ display: 'flex', gap: 10, marginBottom: 8 }}>
+              <select required aria-label={`Material ${i + 1}`} value={l.raw_material_product_id} onChange={(e) => setLine(i, 'raw_material_product_id', e.target.value)} style={{ flex: 2 }}>
+                <option value="">Raw material…</option>
+                {rawMaterials?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>
+              <input required type="number" step="0.0001" aria-label={`Quantity ${i + 1}`} value={l.quantity_per_unit} onChange={(e) => setLine(i, 'quantity_per_unit', e.target.value)} style={{ flex: 1 }} />
+              <button type="button" className="secondary" aria-label={`Remove material ${i + 1}`} disabled={lines.length < 2} onClick={() => setLines((prev) => prev.filter((_, idx) => idx !== i))}><X size={13} /></button>
+            </div>
+          ))}
+          <div className="form-actions">
+            <button type="button" className="secondary" onClick={() => setLines((p) => [...p, { raw_material_product_id: '', quantity_per_unit: '' }])}><Plus size={13} /> Add Material</button>
+            <button className="btn" type="submit" disabled={saving}><CheckCircle2 size={15} /> Save materials</button>
+            <button type="button" className="secondary" onClick={() => setEditing(false)}>Cancel</button>
+          </div>
+        </form>
+      ) : (
+        <Table
+          columns={[
+            { key: 'raw_material_name', header: 'Raw Material' },
+            { key: 'quantity_per_unit', header: 'Qty per Unit', render: (r) => `${Number(r.quantity_per_unit).toLocaleString()} ${r.unit}` }
+          ]}
+          rows={rows.items}
+        />
+      )}
     </div>
   );
 }
@@ -168,7 +207,7 @@ export default function BomTab() {
         />
       </div>
 
-      {viewingId && <BomDetail bomId={viewingId} onClose={() => setViewingId(null)} />}
+      {viewingId && <BomDetail key={viewingId} bomId={viewingId} onClose={() => setViewingId(null)} canEdit={canEdit} rawMaterials={rawMaterials} onSaved={() => { setSuccess('Materials saved.'); setTimeout(() => setSuccess(null), 4000); reload(); }} />}
     </div>
   );
 }
