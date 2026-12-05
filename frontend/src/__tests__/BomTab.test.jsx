@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, within } from '@testing-library/react';
+import { render, screen, fireEvent, within, waitFor } from '@testing-library/react';
 import { AuthProvider } from '../context/AuthContext';
 import BomTab from '../pages/production/BomTab';
 
@@ -104,5 +104,39 @@ describe('Bill of materials: a product has only one', () => {
     fireEvent.change(fg, { target: { value: '9' } });
     expect(screen.getByRole('alert')).toHaveTextContent('already has the Bill of Materials “rays 500ml”');
     expect(screen.getByRole('button', { name: /Save BOM/ })).toBeDisabled();
+  });
+});
+
+describe('Bill of materials: a recipe can be changed (empty bottle instead of the preform)', () => {
+  it('the Production Manager swaps the preform for the empty bottle and saves', async () => {
+    client.get.mockImplementation((url) => {
+      const u = String(url);
+      if (u === '/production/bom') return send([{ id: 5, product_id: 9, name: 'BOM 24-pack', product_name: 'Bottled Water 500ml (24-pack)', is_active: true }]);
+      if (u === '/production/bom/5') return send({ id: 5, name: 'BOM 24-pack', product_name: 'Bottled Water 500ml (24-pack)', items: [{ raw_material_product_id: 1, raw_material_name: 'Preform 500ml', quantity_per_unit: '24.0000', unit: 'pcs' }] });
+      if (u === '/products?type=raw_material') return send([...RAW, { id: 7, name: 'Empty bottle 500ml', unit: 'pcs' }]);
+      return send([]);
+    });
+    client.put = vi.fn().mockResolvedValue({ data: { data: {} } });
+    localStorage.setItem('user', JSON.stringify({ id: 1, fullName: 'T', role: 'Production Manager' }));
+    render(<AuthProvider><BomTab /></AuthProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: /View/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit materials' }));
+    fireEvent.change(screen.getByLabelText('Material 1'), { target: { value: '7' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save materials' }));
+    await waitFor(() => expect(client.put).toHaveBeenCalledWith('/production/bom/5', { items: [{ raw_material_product_id: 7, quantity_per_unit: 24 }] }));
+  });
+
+  it('someone who cannot edit recipes does not get the Edit button', async () => {
+    client.get.mockImplementation((url) => {
+      const u = String(url);
+      if (u === '/production/bom') return send([{ id: 5, product_id: 9, name: 'BOM 24-pack', product_name: 'Bottled Water', is_active: true }]);
+      if (u === '/production/bom/5') return send({ id: 5, name: 'BOM 24-pack', product_name: 'Bottled Water', items: [] });
+      return send([]);
+    });
+    localStorage.setItem('user', JSON.stringify({ id: 2, fullName: 'C', role: 'Cashier' }));
+    render(<AuthProvider><BomTab /></AuthProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: /View/ }));
+    await screen.findByText(/BOM 24-pack — Bottled Water/);
+    expect(screen.queryByRole('button', { name: 'Edit materials' })).not.toBeInTheDocument();
   });
 });
