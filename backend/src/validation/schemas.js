@@ -1054,11 +1054,28 @@ const blowLogCreate = z.object({
     damage_reason: z.string().trim().max(500).optional().nullable()
   })
 });
+const blowLogBulk = z.object({
+  body: z.object({
+    log_date: BLOW_DATE,
+    shift: z.string().trim().max(20).optional().nullable(),
+    machine_id: idOptional,
+    preform_product_id: id,
+    bottle_product_id: id,
+    raw_warehouse_id: id,
+    bottle_warehouse_id: id,
+    rows: z.array(z.object({
+      worker_id: id,
+      good_qty: qtyNonNeg,
+      damaged_qty: qtyNonNeg.optional(),
+      damage_reason: z.string().trim().max(500).optional().nullable()
+    })).min(1, 'Add at least one worker').max(50)
+  })
+});
 const blowLogDecision = z.object({ body: z.object({ decision: z.enum(['approve', 'waive']), note: z.string().trim().min(3).max(500) }) });
 const blowLogVoid = z.object({ body: z.object({ reason: z.string().trim().min(3).max(500) }) });
 
 module.exports = {
-  productionWorkerCreate, productionWorkerUpdate, blowRuleUpdate, blowLogCreate, blowLogDecision, blowLogVoid,
+  productionWorkerCreate, productionWorkerUpdate, blowRuleUpdate, blowLogCreate, blowLogBulk, blowLogDecision, blowLogVoid,
   login,
   productCreate, productUpdate, categoryCreate,
   warehouseCreate, warehouseUpdate,

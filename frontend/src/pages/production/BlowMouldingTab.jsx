@@ -72,6 +72,8 @@ function LogForm({ rule, workers, onSaved }) {
   const [machines, setMachines] = useState([]);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [many, setMany] = useState(false); // one worker, or the whole day of several workers at once
+  const [rows, setRows] = useState({}); // worker id -> { good, damaged, reason }
   useEffect(() => {
     client.get('/products?type=raw_material&is_active=true').then((r) => setProducts(r.data.data || [])).catch(() => {});
     client.get('/warehouses').then((r) => setWarehouses((r.data.data || []).filter((w) => w.is_active && w.type === 'raw_material'))).catch(() => {});
@@ -81,7 +83,34 @@ function LogForm({ rule, workers, onSaved }) {
   const preform = products.find((p) => String(p.id) === String(f.preform_product_id));
   const charge = previewCharge(f.damaged_qty, rule?.free_allowance ?? 20, preform?.unit_cost);
 
+  const setRow = (id, k, v) => setRows((p) => ({ ...p, [id]: { ...(p[id] || {}), [k]: v } }));
+  const filled = workers.filter((w) => { const r = rows[w.id] || {}; return (r.good !== undefined && r.good !== '') || Number(r.damaged) > 0; });
+
+  async function submitMany(e) {
+    e.preventDefault();
+    setError(null);
+    if (!f.preform_product_id || !f.bottle_product_id) return setError('Choose the preform and the empty bottle item.');
+    if (!f.raw_warehouse_id || !f.bottle_warehouse_id) return setError('Choose where the preforms come from and where the empty bottles go.');
+    if (!filled.length) return setError('Enter the bottles of at least one worker.');
+    for (const w of filled) {
+      const r = rows[w.id];
+      if (Number(r.damaged) > 0 && !(r.reason || '').trim()) return setError(`${w.full_name}: give the reason for the damaged bottles.`);
+    }
+    setBusy(true);
+    try {
+      const body = { log_date: f.log_date, shift: f.shift, machine_id: f.machine_id ? Number(f.machine_id) : null, preform_product_id: Number(f.preform_product_id),
+        bottle_product_id: Number(f.bottle_product_id), raw_warehouse_id: Number(f.raw_warehouse_id), bottle_warehouse_id: Number(f.bottle_warehouse_id),
+        rows: filled.map((w) => { const r = rows[w.id]; return { worker_id: w.id, good_qty: Number(r.good) || 0, damaged_qty: Number(r.damaged) || 0, damage_reason: (r.reason || '').trim() || undefined }; }) };
+      const r = await client.post('/production/blow/logs/bulk', body);
+      saveLast({ preform_product_id: f.preform_product_id, bottle_product_id: f.bottle_product_id, raw_warehouse_id: f.raw_warehouse_id, bottle_warehouse_id: f.bottle_warehouse_id });
+      setRows({});
+      onSaved(r.data.data);
+    } catch (err) { setError(err.response?.data?.error || 'Could not save the day. Nothing was saved.'); }
+    finally { setBusy(false); }
+  }
+
   async function submit(e) {
+    if (many) return submitMany(e);
     e.preventDefault();
     setError(null);
     if (!f.worker_id) return setError('Choose the worker.');
@@ -104,17 +133,20 @@ function LogForm({ rule, workers, onSaved }) {
 
   return (
     <form className="card" onSubmit={submit} aria-label="Blow moulding daily log">
-      <h3 style={{ marginTop: 0 }}>Record a worker's day</h3>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <h3 style={{ marginTop: 0 }}>{many ? "Record the day of several workers" : "Record a worker's day"}</h3>
+        <button type="button" className="secondary" onClick={() => { setMany((m) => !m); setError(null); }}>{many ? 'One worker only' : 'Several workers at once'}</button>
+      </div>
       {error && <div className="error-box" role="alert"><AlertCircle size={15} /> {error}</div>}
       <div className="form-grid">
         <div className="form-field"><label htmlFor="bl-date">Date</label><input id="bl-date" type="date" max={todayIso()} value={f.log_date} onChange={set('log_date')} /></div>
         <div className="form-field"><label htmlFor="bl-shift">Shift</label>
           <select id="bl-shift" value={f.shift} onChange={set('shift')}><option>Morning</option><option>Afternoon</option><option>Night</option></select></div>
-        <div className="form-field"><label htmlFor="bl-worker">Worker</label>
+        {!many && <div className="form-field"><label htmlFor="bl-worker">Worker</label>
           <select id="bl-worker" value={f.worker_id} onChange={set('worker_id')}>
             <option value="">Choose a worker…</option>
             {workers.map((w) => <option key={w.id} value={w.id}>{w.full_name} ({w.code})</option>)}
-          </select></div>
+          </select></div>}
         <div className="form-field"><label htmlFor="bl-machine">Blow machine (optional)</label>
           <select id="bl-machine" value={f.machine_id} onChange={set('machine_id')}>
             <option value="">—</option>
@@ -140,19 +172,39 @@ function LogForm({ rule, workers, onSaved }) {
             <option value="">Choose a store…</option>
             {warehouses.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
           </select></div>
-        <div className="form-field"><label htmlFor="bl-good">Good empty bottles (pcs)</label><input id="bl-good" type="number" min="0" step="1" value={f.good_qty} onChange={set('good_qty')} /></div>
+        {!many && <><div className="form-field"><label htmlFor="bl-good">Good empty bottles (pcs)</label><input id="bl-good" type="number" min="0" step="1" value={f.good_qty} onChange={set('good_qty')} /></div>
         <div className="form-field"><label htmlFor="bl-dmg">Damaged / lost (pcs)</label><input id="bl-dmg" type="number" min="0" step="1" value={f.damaged_qty} onChange={set('damaged_qty')} /></div>
         <div className="form-field span-2"><label htmlFor="bl-reason">Reason for the damage</label>
-          <input id="bl-reason" value={f.damage_reason} onChange={set('damage_reason')} placeholder="e.g. mould too hot, bottles burst" /></div>
+          <input id="bl-reason" value={f.damage_reason} onChange={set('damage_reason')} placeholder="e.g. mould too hot, bottles burst" /></div></>}
       </div>
-      {Number(f.damaged_qty) > 0 && (
+      {many && (
+        <div style={{ overflowX: 'auto' }}>
+          <p className="muted" style={{ margin: '8px 0' }}>One row per worker. Leave a worker empty if he did not work today. If one row is refused, nothing is saved.</p>
+          <table className="simple-table" style={{ width: '100%' }} aria-label="Workers of the day">
+            <thead><tr><th>Worker</th><th>Good empty bottles</th><th>Damaged / lost</th><th>Reason for the damage</th><th>Charge</th></tr></thead>
+            <tbody>{workers.map((w) => {
+              const r = rows[w.id] || {};
+              const c = previewCharge(r.damaged, rule?.free_allowance ?? 20, preform?.unit_cost);
+              return (
+                <tr key={w.id}>
+                  <td>{w.full_name} <span className="muted">({w.code})</span></td>
+                  <td><input type="number" min="0" step="1" aria-label={`Good bottles of ${w.full_name}`} value={r.good ?? ''} onChange={(e) => setRow(w.id, 'good', e.target.value)} style={{ width: 110 }} /></td>
+                  <td><input type="number" min="0" step="1" aria-label={`Damaged bottles of ${w.full_name}`} value={r.damaged ?? ''} onChange={(e) => setRow(w.id, 'damaged', e.target.value)} style={{ width: 110 }} /></td>
+                  <td><input aria-label={`Reason for ${w.full_name}`} value={r.reason ?? ''} onChange={(e) => setRow(w.id, 'reason', e.target.value)} placeholder="only if damaged" /></td>
+                  <td>{Number(r.damaged) > 0 ? (c.chargeable > 0 ? <strong style={{ color: 'var(--danger, #dc2626)' }}>{money(c.amount)}</strong> : <span className="muted">none</span>) : '—'}</td>
+                </tr>);
+            })}</tbody>
+          </table>
+        </div>
+      )}
+      {!many && Number(f.damaged_qty) > 0 && (
         <p role="status" style={{ fontSize: 13, color: charge.chargeable > 0 ? 'var(--danger, #dc2626)' : 'var(--success, #16a34a)' }}>
           {charge.chargeable > 0
             ? <>Above the normal {fmt(rule?.free_allowance ?? 20)} pcs: <strong>{fmt(charge.chargeable)} pcs × {money(preform?.unit_cost)} = {money(charge.amount)}</strong> chargeable to the worker (needs a Production Manager's approval).</>
             : <>Within the normal {fmt(rule?.free_allowance ?? 20)} pcs: nothing is charged.</>}
         </p>
       )}
-      <div className="form-actions"><button className="btn" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save log'}</button></div>
+      <div className="form-actions"><button className="btn" type="submit" disabled={busy}>{busy ? 'Saving…' : many ? `Save ${filled.length || ''} log${filled.length === 1 ? '' : 's'}`.replace('  ', ' ') : 'Save log'}</button></div>
     </form>
   );
 }

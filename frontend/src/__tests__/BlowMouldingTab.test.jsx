@@ -109,3 +109,54 @@ describe('test-data filter', () => {
     expect(isTestWorker('BLW-01')).toBe(false);
   });
 });
+
+describe('Blow moulding: a whole day for several workers at once', () => {
+  const TWO = [...WORKERS, { id: 3, code: 'BLW-02', full_name: 'Axmed Blower', station: 'blow', is_active: true }];
+  const openMany = async () => {
+    as('Production Manager');
+    const base = client.get.getMockImplementation();
+    client.get.mockImplementation((url) => (url === '/production/blow/workers' ? Promise.resolve({ data: { data: TWO } }) : base(url)));
+    render(<AuthProvider><BlowDailyLogTab /></AuthProvider>);
+    await screen.findByLabelText('Worker');
+    fireEvent.change(screen.getByLabelText('Preform used'), { target: { value: '11' } });
+    fireEvent.change(screen.getByLabelText('Empty bottle produced'), { target: { value: '12' } });
+    fireEvent.change(screen.getByLabelText('Preforms taken from'), { target: { value: '1' } });
+    fireEvent.change(screen.getByLabelText('Empty bottles kept in'), { target: { value: '3' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Several workers at once' }));
+    await screen.findByRole('table', { name: 'Workers of the day' });
+  };
+
+  it('lists every blow worker, and saves only the rows that were filled, in one request', async () => {
+    client.post.mockResolvedValue({ data: { data: [{ id: 1 }, { id: 2 }] } });
+    await openMany();
+    expect(screen.queryByLabelText('Good bottles of Filler Person')).not.toBeInTheDocument(); // not a blow worker
+    fireEvent.change(screen.getByLabelText('Good bottles of Cali Blower'), { target: { value: '1000' } });
+    fireEvent.change(screen.getByLabelText('Damaged bottles of Cali Blower'), { target: { value: '50' } });
+    fireEvent.change(screen.getByLabelText('Reason for Cali Blower'), { target: { value: 'mould hot' } });
+    fireEvent.change(screen.getByLabelText('Good bottles of Axmed Blower'), { target: { value: '800' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save 2 logs/ }));
+    await waitFor(() => expect(client.post).toHaveBeenCalledTimes(1));
+    const [url, body] = client.post.mock.calls[0];
+    expect(url).toBe('/production/blow/logs/bulk');
+    expect(body.rows).toEqual([
+      { worker_id: 1, good_qty: 1000, damaged_qty: 50, damage_reason: 'mould hot' },
+      { worker_id: 3, good_qty: 800, damaged_qty: 0, damage_reason: undefined }
+    ]);
+    expect(body.preform_product_id).toBe(11); expect(body.bottle_warehouse_id).toBe(3);
+  });
+
+  it('asks for the reason of a damaged row, naming the worker, before sending anything', async () => {
+    await openMany();
+    fireEvent.change(screen.getByLabelText('Good bottles of Cali Blower'), { target: { value: '1000' } });
+    fireEvent.change(screen.getByLabelText('Damaged bottles of Cali Blower'), { target: { value: '50' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save 1 log/ }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Cali Blower: give the reason');
+    expect(client.post).not.toHaveBeenCalled();
+  });
+
+  it('shows the charge of each worker live', async () => {
+    await openMany();
+    fireEvent.change(screen.getByLabelText('Damaged bottles of Cali Blower'), { target: { value: '400' } });
+    expect(screen.getByRole('table', { name: 'Workers of the day' })).toHaveTextContent('$19.00');
+  });
+});

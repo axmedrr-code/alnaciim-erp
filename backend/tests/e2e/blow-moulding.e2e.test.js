@@ -101,6 +101,24 @@ const { start } = require('./harness');
   // ---------- audit + integrity
   const aud = await q(`select count(*)::int n from audit_logs where entity_type in ('blow_shift_log','production_worker','production_loss_rule') and created_at > now() - interval '10 minutes'`);
   rep('Workers, logs, decisions and rule changes are audited', aud[0].n >= 12, `rows=${aud[0].n}`);
+  // ---------- a whole day for several workers at once (the Production Manager enters the common details once)
+  await q(`update production_loss_rules set free_allowance = 20 where station = 'blow'`);
+  const mkW = async (n) => (await api('pm1', 'POST', '/production/blow/workers', { code: `TST-WB${n}-${stamp}`, full_name: `E2E Bulk ${n}` })).d || {};
+  const [B1, B2, B3] = [await mkW(1), await mkW(2), await mkW(3)];
+  const common = { log_date: today, preform_product_id: PRE, bottle_product_id: BOT, raw_warehouse_id: RMW, bottle_warehouse_id: EBW };
+  const preBefore = await stock(PRE, RMW), botBefore = await stock(BOT, EBW);
+  r = await api('cash', 'POST', '/production/blow/logs/bulk', { ...common, rows: [{ worker_id: B1.id, good_qty: 100 }] }); rep('Cashier cannot record a bulk day (403)', r.s === 403);
+  r = await api('pm1', 'POST', '/production/blow/logs/bulk', { ...common, rows: [] }); rep('A bulk day without workers -> 400', r.s === 400);
+  r = await api('pm1', 'POST', '/production/blow/logs/bulk', { ...common, rows: [{ worker_id: B1.id, good_qty: 100 }, { worker_id: B1.id, good_qty: 50 }] }); rep('The same worker twice in one bulk day -> 400', r.s === 400);
+  r = await api('pm1', 'POST', '/production/blow/logs/bulk', { ...common, rows: [{ worker_id: B1.id, good_qty: 1000, damaged_qty: 50, damage_reason: 'mould hot' }, { worker_id: B2.id, good_qty: 800, damaged_qty: 10 }] });
+  rep('A damaged row without its reason refuses the WHOLE day and names the worker', r.s === 400 && /E2E Bulk 2/.test(r.e || '') && /reason/i.test(r.e || ''), `[${r.s}] ${r.e}`);
+  rep('...and nothing was saved: no log, no stock moved', (await q('select count(*)::int n from blow_shift_logs where worker_id = any($1)', [[B1.id, B2.id]]))[0].n === 0 && (await stock(PRE, RMW)) === preBefore && (await stock(BOT, EBW)) === botBefore);
+  r = await api('pm1', 'POST', '/production/blow/logs/bulk', { ...common, rows: [{ worker_id: B1.id, good_qty: 1000, damaged_qty: 50, damage_reason: 'mould hot' }, { worker_id: B2.id, good_qty: 800, damaged_qty: 10, damage_reason: 'burst' }, { worker_id: B3.id, good_qty: 600 }] });
+  rep('The Production Manager records 3 workers at once', r.s === 201 && r.d.length === 3, `[${r.s}] ${r.e}`);
+  const bl = r.d || [];
+  rep('Each worker has his own log: B1 chargeable 30, B2 within the allowance (0), B3 none', Number(bl[0].chargeable_qty) === 30 && Number(bl[1].chargeable_qty) === 0 && Number(bl[2].chargeable_qty) === 0 && new Set(bl.map((x) => x.worker_id)).size === 3, JSON.stringify(bl.map((x) => [x.worker_id, x.chargeable_qty, x.allowance_qty])));
+  rep('Stock: 2,460 preforms out (2,400 good + 60 damaged), 2,400 bottles in', (await stock(PRE, RMW)) === preBefore - 2460 && (await stock(BOT, EBW)) === botBefore + 2400);
+  r = await api('pm1', 'POST', '/production/blow/logs/bulk', { ...common, rows: [{ worker_id: B3.id, good_qty: 10 }] }); rep('A worker who already has a log that day is refused (409) and named', r.s === 409 && /E2E Bulk 3/.test(r.e || ''), `[${r.s}] ${r.e}`);
   for (const [label, pid] of [['preform', PRE], ['empty bottle', BOT]]) {
     const sl = Number((await q('select coalesce(sum(quantity),0) n from stock_levels where product_id=$1', [pid]))[0].n);
     const sm = Number((await q('select coalesce(sum(signed_quantity),0) n from stock_movements where product_id=$1', [pid]))[0].n);
