@@ -395,3 +395,30 @@ export function BlowWorkersTab() {
     </div>
   );
 }
+
+/** Every empty-bottle size the blow station has made: stock per store, cost, what was made, and which recipes use it. */
+export function BlowBottlesTab() {
+  const { rows, error, loading } = useApi('/production/blow/bottles');
+  const list = rows || [];
+  const showCost = list.some((b) => b.unit_cost !== undefined && b.unit_cost !== null);
+  const columns = [
+    { key: 'name', header: 'Empty bottle', render: (b) => <strong>{b.name}</strong> },
+    { key: 'sku', header: 'Code' },
+    { key: 'stock_qty', header: 'In stock', render: (b) => `${fmt(b.stock_qty)} ${b.unit || ''}`, searchText: (b) => String(b.stock_qty) },
+    { key: 'stores', header: 'Where', render: (b) => (b.stores || []).map((s) => `${s.warehouse}: ${fmt(s.quantity)}`).join(' · ') || '—', searchText: (b) => (b.stores || []).map((s) => s.warehouse).join(' ') },
+    ...(showCost ? [{ key: 'unit_cost', header: 'Cost each', render: (b) => `$${Number(b.unit_cost || 0).toFixed(4)}`, searchText: (b) => String(b.unit_cost) }] : []),
+    { key: 'good_qty', header: 'Blown (good)', render: (b) => fmt(b.good_qty) },
+    { key: 'damaged_qty', header: 'Damaged', render: (b) => fmt(b.damaged_qty) },
+    { key: 'preforms', header: 'Made from', render: (b) => (b.preforms || []).join(', ') || '—', searchText: (b) => (b.preforms || []).join(' ') },
+    { key: 'used_in', header: 'Used in recipes', render: (b) => (b.used_in || []).join(', ') || <span className="muted">not used yet</span>, searchText: (b) => (b.used_in || []).join(' ') },
+    { key: 'last_log_date', header: 'Last blown', render: (b) => (b.last_log_date ? String(b.last_log_date).slice(0, 10) : '—') }
+  ];
+  return (
+    <div className="card">
+      <h3 style={{ marginTop: 0 }}>Empty bottles</h3>
+      <p className="muted" style={{ fontSize: 12 }}>Each size appears here the first time it is blown in the Daily Log. Stock moves with every log (and when a log is voided).</p>
+      {error && <div className="error-box" role="alert">{error}</div>}
+      <Table columns={columns} rows={list} emptyText={loading ? 'Loading…' : 'No empty bottles yet. Record a blow log first.'} searchable />
+    </div>
+  );
+}

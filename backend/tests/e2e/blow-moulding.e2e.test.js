@@ -124,6 +124,13 @@ const { start } = require('./harness');
     const sm = Number((await q('select coalesce(sum(signed_quantity),0) n from stock_movements where product_id=$1', [pid]))[0].n);
     rep(`Inventory integrity (${label}): stock_levels equals the signed movement ledger`, Math.abs(sl - sm) < 0.0005, `levels=${sl} ledger=${sm}`);
   }
+  // ---------- the Empty bottles list
+  r = await api('pm1', 'GET', '/production/blow/bottles');
+  const eb = (r.d || []).find((x) => x.id === BOT);
+  rep('The Empty bottles list shows the size the station blew, with its stock, what was made and its cost',
+    r.s === 200 && !!eb && Number(eb.stock_qty) > 0 && Number(eb.good_qty) >= 2400 && Array.isArray(eb.preforms) && eb.preforms.length >= 1 && eb.unit_cost !== undefined, `[${r.s}] ${JSON.stringify(eb || r.e)}`);
+  rep('...and a preform is never listed as an empty bottle', !(r.d || []).some((x) => x.id === PRE));
+  r = await api('cash', 'GET', '/production/blow/bottles'); rep('A cashier cannot open the Empty bottles list (403)', r.s === 403, `[${r.s}]`);
   await q(`update production_loss_rules set free_allowance = 20 where station = 'blow'`);
   await finish();
 })().catch((e) => { console.log('ERR', String(e.stack || e.message).replace(/postgres(ql)?:\/\/\S+/gi, '<url>')); process.exit(1); });
